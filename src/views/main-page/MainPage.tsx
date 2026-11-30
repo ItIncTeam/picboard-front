@@ -1,5 +1,6 @@
 'use client'
 
+import type { ApolloClient } from '@apollo/client/core'
 import { CombinedGraphQLErrors } from '@apollo/client/errors'
 import { useApolloClient, useQuery } from '@apollo/client/react'
 import { useEffect, useEffectEvent, useState } from 'react'
@@ -37,11 +38,41 @@ function hasUsableFeedData(data: FeedQueryData | null | undefined): data is Feed
   )
 }
 
+function isCachedPostPresent(apolloClient: ApolloClient, postId: string): boolean {
+  const cacheId = apolloClient.cache.identify({
+    __typename: 'PostEntity',
+    id: postId,
+  })
+
+  if (!cacheId) {
+    return true
+  }
+
+  const cacheSnapshot = apolloClient.cache.extract() as Record<string, unknown>
+
+  return cacheSnapshot[cacheId] !== undefined
+}
+
+function getVisibleFeedData(
+  apolloClient: ApolloClient,
+  data: FeedQueryData | null | undefined,
+): FeedQueryData | null {
+  if (!hasUsableFeedData(data)) {
+    return null
+  }
+
+  return {
+    feed: data.feed.filter((post) => isCachedPostPresent(apolloClient, post.id)),
+    usersCount: data.usersCount,
+  }
+}
+
 export function MainPage() {
   const apolloClient = useApolloClient()
   const { data } = useQuery<FeedQueryData>(feedQuery, {
     fetchPolicy: 'cache-only',
   })
+  const visibleFeed = getVisibleFeedData(apolloClient, data)
   const [requestStatus, setRequestStatus] = useState<'error' | 'loading' | 'ready'>(() =>
     hasUsableFeedData(data) ? 'ready' : 'loading',
   )
@@ -115,7 +146,7 @@ export function MainPage() {
   } else if (requestStatus === 'error' && !hasUsableFeedData(data)) {
     content = <PostGrid isError onRetry={retryFeed} />
   } else {
-    const posts = hasUsableFeedData(data) ? toPublicPostCardModels(data) : []
+    const posts = visibleFeed ? toPublicPostCardModels(visibleFeed) : []
     content = posts.length > 0 ? <PublicPostsGrid posts={posts} /> : <PostGrid posts={[]} />
   }
 
@@ -124,7 +155,7 @@ export function MainPage() {
       <h1 className={styles.visuallyHidden} id="main-feed-title">
         Latest posts
       </h1>
-      {hasUsableFeedData(data) ? <RegisteredUsersCounter usersCount={data.usersCount} /> : null}
+      {visibleFeed ? <RegisteredUsersCounter usersCount={visibleFeed.usersCount} /> : null}
       <div className={styles.feed}>{content}</div>
     </section>
   )

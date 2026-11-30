@@ -18,6 +18,7 @@ type QueryResult = {
 }
 
 const apolloMocks = vi.hoisted(() => ({
+  client: null as ApolloClient | null,
   query: vi.fn(),
   readQuery: vi.fn(),
   result: null as unknown as QueryResult,
@@ -27,11 +28,16 @@ const apolloMocks = vi.hoisted(() => ({
 
 vi.mock('@apollo/client/react', () => ({
   ApolloProvider: ({ children }: { children: React.ReactNode }) => children,
-  useApolloClient: () => ({
-    query: apolloMocks.query,
-    readQuery: apolloMocks.readQuery,
-    writeQuery: apolloMocks.writeQuery,
-  }),
+  useApolloClient: () =>
+    apolloMocks.client ?? {
+      cache: {
+        extract: () => ({}),
+        identify: () => undefined,
+      },
+      query: apolloMocks.query,
+      readQuery: apolloMocks.readQuery,
+      writeQuery: apolloMocks.writeQuery,
+    },
   useQuery: (...args: unknown[]) => {
     apolloMocks.useQuery(...args)
     return apolloMocks.result
@@ -152,6 +158,7 @@ describe('MainPage', () => {
     }
 
     globalWithActEnvironment.IS_REACT_ACT_ENVIRONMENT = true
+    apolloMocks.client = null
     apolloMocks.query.mockReset()
     apolloMocks.readQuery.mockReset()
     apolloMocks.writeQuery.mockReset()
@@ -497,6 +504,73 @@ describe('MainPage', () => {
     await waitFor(() => expect(view.container.textContent).toContain("Couldn't load publications"))
     expect(apolloMocks.writeQuery).not.toHaveBeenCalled()
     expect(JSON.stringify(cache.extract())).not.toContain('malformed-post')
+  })
+
+  it('hides feed posts whose entities were evicted after a failed feed sync', async () => {
+    const cache = new InMemoryCache()
+    const apolloClient = new ApolloClient({
+      cache,
+      link: new ApolloLink(
+        () =>
+          new Observable((observer) => {
+            observer.error(new Error('Unexpected Apollo network request in MainPage tests.'))
+          }),
+      ),
+    })
+    const feed = [
+      { ...createPost('keep-feed'), __typename: 'PostEntity' },
+      { ...createPost('delete-me'), __typename: 'PostEntity' },
+    ]
+    apolloMocks.client = {
+      cache: apolloClient.cache,
+      query: apolloMocks.query,
+      readQuery: apolloClient.readQuery.bind(apolloClient),
+      writeQuery: apolloClient.writeQuery.bind(apolloClient),
+    } as unknown as ApolloClient
+    apolloMocks.readQuery.mockImplementation((options) => apolloClient.readQuery(options))
+    apolloMocks.writeQuery.mockImplementation((options) => {
+      apolloClient.writeQuery(options)
+      apolloMocks.result = {
+        ...apolloMocks.result,
+        data: options.data,
+      }
+    })
+    apolloMocks.query.mockRejectedValue(new Error('Feed sync unavailable'))
+    apolloMocks.result = {
+      data: { feed, usersCount: 2 },
+      loading: false,
+    }
+    apolloClient.writeQuery({
+      data: { feed, usersCount: 2 },
+      query: feedQuery,
+    })
+    expect(cache.extract()['PostEntity:keep-feed']).toBeTruthy()
+    expect(cache.extract()['PostEntity:delete-me']).toBeTruthy()
+
+    const view = renderMainPage()
+    mountedRoots.push(view)
+
+    await waitFor(() => expect(view.container.querySelectorAll('article')).toHaveLength(2))
+
+    const deletedPostCacheId = cache.identify({
+      __typename: 'PostEntity',
+      id: 'delete-me',
+    })
+    expect(deletedPostCacheId).toBeTruthy()
+    cache.evict({ id: deletedPostCacheId! })
+    cache.gc()
+
+    act(() => {
+      view.root.render(
+        <I18nProvider>
+          <MainPage />
+        </I18nProvider>,
+      )
+    })
+
+    await waitFor(() => expect(view.container.querySelectorAll('article')).toHaveLength(1))
+    expect(view.container.querySelector('[data-post-id="keep-feed"]')).toBeInstanceOf(HTMLElement)
+    expect(view.container.querySelector('[data-post-id="delete-me"]')).toBeNull()
   })
 
   it.each([
