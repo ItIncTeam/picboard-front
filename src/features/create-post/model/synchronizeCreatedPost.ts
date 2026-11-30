@@ -1,8 +1,7 @@
-import { feedQuery, PROFILE_POSTS_PAGE_SIZE } from '@/entities/post'
+import { feed, PROFILE_POSTS_PAGE_SIZE, profilePosts } from '@/entities/post'
 import { revalidatePublicHome } from '@/entities/post/server'
-import { apolloClient } from '@/shared/api'
 
-type PostCreateSyncOperation = 'feed' | 'public-home'
+type PostCreateSyncOperation = 'feed' | 'profile-posts' | 'public-home'
 
 function startSyncOperation(operation: () => PromiseLike<unknown> | unknown): Promise<unknown> {
   try {
@@ -21,35 +20,26 @@ function logSyncFailure(operation: PostCreateSyncOperation, postId: string, reas
 }
 
 export async function synchronizeCreatedPost(postId: string, ownerId: string): Promise<void> {
-  const feedSync = startSyncOperation(() =>
-    apolloClient.refetchQueries({
-      include: [feedQuery],
-      updateCache(cache) {
-        cache.evict({
-          fieldName: 'feed',
-          id: 'ROOT_QUERY',
-        })
-        cache.evict({
-          args: {
-            input: {
-              first: PROFILE_POSTS_PAGE_SIZE,
-              userId: ownerId,
-            },
-          },
-          fieldName: 'profilePosts',
-          id: 'ROOT_QUERY',
-        })
-      },
+  const feedSync = startSyncOperation(() => feed())
+  const profilePostsSync = startSyncOperation(() =>
+    profilePosts({
+      first: PROFILE_POSTS_PAGE_SIZE,
+      userId: ownerId,
     }),
   )
   const publicHomeInvalidation = startSyncOperation(revalidatePublicHome)
-  const [feedResult, publicHomeResult] = await Promise.allSettled([
+  const [feedResult, profilePostsResult, publicHomeResult] = await Promise.allSettled([
     feedSync,
+    profilePostsSync,
     publicHomeInvalidation,
   ])
 
   if (feedResult.status === 'rejected') {
     logSyncFailure('feed', postId, feedResult.reason)
+  }
+
+  if (profilePostsResult.status === 'rejected') {
+    logSyncFailure('profile-posts', postId, profilePostsResult.reason)
   }
 
   if (publicHomeResult.status === 'rejected') {

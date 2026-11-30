@@ -2,6 +2,7 @@
 
 import Image from 'next/image'
 import Link from 'next/link'
+import type { ApolloClient } from '@apollo/client/core'
 import { CombinedGraphQLErrors } from '@apollo/client/errors'
 import { useApolloClient, useQuery } from '@apollo/client/react'
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
@@ -104,6 +105,33 @@ function createPaginationState(userId: string): PaginationState {
   }
 }
 
+function isHeadInsert(previousPosts: PostEntity[], currentPosts: PostEntity[]): boolean {
+  const previousFirstId = previousPosts[0]?.id
+
+  if (!previousFirstId) {
+    return false
+  }
+
+  const previousFirstIndexInCurrent = currentPosts.findIndex(({ id }) => id === previousFirstId)
+
+  return previousFirstIndexInCurrent > 0
+}
+
+function isCachedPostPresent(apolloClient: ApolloClient, postId: string): boolean {
+  const cacheId = apolloClient.cache.identify({
+    __typename: 'PostEntity',
+    id: postId,
+  })
+
+  if (!cacheId) {
+    return true
+  }
+
+  const cacheSnapshot = apolloClient.cache.extract() as Record<string, unknown>
+
+  return cacheSnapshot[cacheId] !== undefined
+}
+
 function reconcileFirstPage(
   state: PaginationState,
   firstPagePosts: PostEntity[],
@@ -127,12 +155,26 @@ function reconcileFirstPage(
   }
 
   const currentFirstPageIds = new Set(firstPagePosts.map(({ id }) => id))
-  const displacedPosts = state.firstPageSnapshot.filter(({ id }) => !currentFirstPageIds.has(id))
+  const removedFromFirstPage = state.firstPageSnapshot.filter(
+    ({ id }) => !currentFirstPageIds.has(id),
+  )
+
+  if (isHeadInsert(state.firstPageSnapshot, firstPagePosts)) {
+    return {
+      ...state,
+      firstPageSnapshot: firstPagePosts,
+      history: mergePosts(removedFromFirstPage, state.history),
+      pageInfo: firstPageInfo,
+      revision: state.revision + 1,
+    }
+  }
+
+  const removedIds = new Set(removedFromFirstPage.map(({ id }) => id))
 
   return {
     ...state,
     firstPageSnapshot: firstPagePosts,
-    history: mergePosts(displacedPosts, state.history),
+    history: state.history.filter(({ id }) => !removedIds.has(id)),
     pageInfo: firstPageInfo,
     revision: state.revision + 1,
   }
@@ -175,6 +217,7 @@ export function ProfilePage({ userId }: ProfilePageProps) {
   })
 
   const refreshProfilePosts = useEffectEvent(async () => {
+    const requestId = requestIdRef.current
     const requestUserId = userId
 
     try {
@@ -186,6 +229,11 @@ export function ProfilePage({ userId }: ProfilePageProps) {
           input: { first: PROFILE_POSTS_PAGE_SIZE, userId: requestUserId },
         },
       })
+
+      if (requestIdRef.current !== requestId) {
+        return
+      }
+
       const nextConnection = response.data?.profilePosts
 
       if (
@@ -205,11 +253,9 @@ export function ProfilePage({ userId }: ProfilePageProps) {
         },
       })
 
-      if (userId === requestUserId) {
-        setProfilePostsRequestStatus({ status: 'ready', userId: requestUserId })
-      }
+      setProfilePostsRequestStatus({ status: 'ready', userId: requestUserId })
     } catch {
-      if (userId !== requestUserId) {
+      if (requestIdRef.current !== requestId) {
         return
       }
 
@@ -506,12 +552,13 @@ export function ProfilePage({ userId }: ProfilePageProps) {
   }
 
   const isOwner = sessionStatus === 'authenticated' && sessionUser?.id === userId
-  const visibleFirstPagePosts = canUseFirstPageConnection
-    ? liveFirstPagePosts
-    : currentPaginationState.firstPageSnapshot
-  const posts = mapPostEntitiesToPosts(
-    mergePosts(visibleFirstPagePosts, currentPaginationState.history),
+  const visibleFirstPagePosts = (
+    canUseFirstPageConnection ? liveFirstPagePosts : currentPaginationState.firstPageSnapshot
+  ).filter((post) => isCachedPostPresent(apolloClient, post.id))
+  const historyPosts = currentPaginationState.history.filter((post) =>
+    isCachedPostPresent(apolloClient, post.id),
   )
+  const posts = mapPostEntitiesToPosts(mergePosts(visibleFirstPagePosts, historyPosts))
   const username = currentProfileUserState.user.username.trim() || t.profile.title
   const avatarUrl = currentProfileUserState.user.avatar?.url
   const avatarLabel = `${username} ${t.profile.avatarSuffix}`

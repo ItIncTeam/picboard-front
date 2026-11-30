@@ -47,6 +47,10 @@ vi.mock('@/entities/user', () => ({
 vi.mock('@apollo/client/react', () => ({
   ApolloProvider: ({ children }: { children: React.ReactNode }) => children,
   useApolloClient: () => ({
+    cache: {
+      extract: () => ({}),
+      identify: () => undefined,
+    },
     query: apiMocks.query,
     readQuery: apiMocks.readQuery,
     writeQuery: apiMocks.writeQuery,
@@ -309,6 +313,7 @@ describe('ProfilePage', () => {
       container.remove()
     })
     mountedRoots.length = 0
+    vi.useRealTimers()
     vi.unstubAllGlobals()
     await page.viewport(1280, 720)
   })
@@ -1543,5 +1548,98 @@ describe('ProfilePage', () => {
     expect(cachedFirstPage?.profilePosts.pageInfo).toEqual(firstPage.pageInfo)
     expect(JSON.stringify(cache.extract())).not.toContain('rejected-post-2')
     expect(JSON.stringify(cache.extract())).not.toContain('rejected-cursor-2')
+  })
+
+  it('ignores a stale profile A refresh after switching to profile B', async () => {
+    const stalePage = createDeferred<PostConnection>()
+    const cache = new InMemoryCache()
+    const apolloClient = new ApolloClient({
+      cache,
+      link: new ApolloLink(
+        () =>
+          new Observable((observer) => {
+            observer.error(new Error('Unexpected Apollo network request in ProfilePage tests.'))
+          }),
+      ),
+    })
+    apiMocks.readQuery.mockImplementation((options) => apolloClient.readQuery(options))
+    apiMocks.writeQuery.mockImplementation((options) => {
+      apolloClient.writeQuery(options)
+      if (!options.variables?.input?.after) {
+        apiMocks.result = {
+          ...apiMocks.result,
+          data: options.data,
+          variables: options.variables ?? apiMocks.result.variables,
+        }
+      }
+    })
+    apiMocks.getUser.mockImplementation((id: string) =>
+      Promise.resolve(createUser({ id, username: id })),
+    )
+    apiMocks.query.mockImplementation(
+      async (options: {
+        variables?: { input?: { after?: string; first?: number; userId: string } }
+      }) => {
+        if (options.variables?.input?.after) {
+          const pending = apiMocks.pendingAfterQueries.shift()
+
+          if (!pending) {
+            throw new Error('Unexpected profile posts pagination query.')
+          }
+
+          return pending
+        }
+
+        if (options.variables?.input?.userId === 'user-a') {
+          return stalePage.promise.then((profilePosts) => ({ data: { profilePosts } }))
+        }
+
+        return {
+          data: {
+            profilePosts: createConnection([createPost('user-b-post')]),
+          },
+        }
+      },
+    )
+    apiMocks.result = {
+      loading: false,
+      variables: { input: { first: 8, userId: 'user-a' } },
+    }
+
+    const view = renderProfile('user-a')
+    mountedRoots.push(view)
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    apiMocks.result = {
+      loading: false,
+      variables: { input: { first: 8, userId: 'user-b' } },
+    }
+    act(() => renderProfilePage(view.root, 'user-b'))
+
+    await waitFor(() => expect(view.container.textContent).toContain('user-b'))
+    await waitFor(() =>
+      expect(view.container.querySelector('img[alt="user-b-post.jpg"]')).toBeInstanceOf(
+        HTMLImageElement,
+      ),
+    )
+
+    const writeCallsBeforeStaleResolve = apiMocks.writeQuery.mock.calls.length
+    stalePage.resolve(createConnection([createPost('stale-a-post')]))
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    expect(view.container.querySelector('img[alt="stale-a-post.jpg"]')).toBeNull()
+    expect(apiMocks.writeQuery.mock.calls.length).toBe(writeCallsBeforeStaleResolve)
+    const cachedB = cache.readQuery<ProfilePostsQueryData>({
+      query: profilePostsQuery,
+      variables: { input: { first: 8, userId: 'user-b' } },
+    })
+    expect(cachedB?.profilePosts.edges).toHaveLength(1)
+    expect(JSON.stringify(cache.extract())).not.toContain('stale-a-post')
   })
 })

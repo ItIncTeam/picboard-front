@@ -1,19 +1,35 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { feedQuery, profilePostsQuery } from '@/entities/post'
-
 import { synchronizeDeletedPost } from './synchronizeDeletedPost'
 
 const synchronizationMocks = vi.hoisted(() => ({
   evict: vi.fn(),
+  extract: vi.fn(),
+  feed: vi.fn(),
+  gc: vi.fn(),
   identify: vi.fn(),
-  refetchQueries: vi.fn(),
+  profilePosts: vi.fn(),
   revalidatePublicHome: vi.fn(),
 }))
 
+vi.mock('@/entities/post', async () => {
+  const actual = await vi.importActual<typeof import('@/entities/post')>('@/entities/post')
+
+  return {
+    ...actual,
+    feed: synchronizationMocks.feed,
+    profilePosts: synchronizationMocks.profilePosts,
+  }
+})
+
 vi.mock('@/shared/api', () => ({
   apolloClient: {
-    refetchQueries: synchronizationMocks.refetchQueries,
+    cache: {
+      evict: synchronizationMocks.evict,
+      extract: synchronizationMocks.extract,
+      gc: synchronizationMocks.gc,
+      identify: synchronizationMocks.identify,
+    },
   },
 }))
 
@@ -24,46 +40,46 @@ vi.mock('@/entities/post/server', () => ({
 describe('synchronizeDeletedPost', () => {
   beforeEach(() => {
     synchronizationMocks.evict.mockReset()
+    synchronizationMocks.extract.mockReset()
+    synchronizationMocks.feed.mockReset()
+    synchronizationMocks.gc.mockReset()
     synchronizationMocks.identify.mockReset()
-    synchronizationMocks.identify.mockReturnValue('PostEntity:post-1')
-    synchronizationMocks.refetchQueries.mockReset()
+    synchronizationMocks.profilePosts.mockReset()
     synchronizationMocks.revalidatePublicHome.mockReset()
-    synchronizationMocks.refetchQueries.mockImplementation(
-      ({
-        updateCache,
-      }: {
-        updateCache: (cache: {
-          evict: typeof synchronizationMocks.evict
-          identify: typeof synchronizationMocks.identify
-        }) => void
-      }) => {
-        updateCache({
-          evict: synchronizationMocks.evict,
-          identify: synchronizationMocks.identify,
-        })
-
-        return Promise.resolve([])
-      },
-    )
+    synchronizationMocks.feed.mockResolvedValue([])
+    synchronizationMocks.profilePosts.mockResolvedValue({
+      edges: [],
+      pageInfo: { endCursor: null, hasNextPage: false, startCursor: null },
+    })
     synchronizationMocks.revalidatePublicHome.mockResolvedValue(undefined)
+    synchronizationMocks.identify.mockReturnValue('PostEntity:post-1')
+    synchronizationMocks.extract.mockReturnValue({
+      'PostEntity:post-1': { ownerId: 'owner-1' },
+    })
   })
 
   afterEach(() => {
     vi.restoreAllMocks()
   })
 
-  it('evicts ROOT_QUERY.feed, refetches active Feed, and invalidates Public Home', async () => {
+  it('refreshes feed and owner profile through validated queries and invalidates Public Home', async () => {
     await expect(synchronizeDeletedPost('post-1')).resolves.toBeUndefined()
 
-    expect(synchronizationMocks.refetchQueries).toHaveBeenCalledWith({
-      include: [feedQuery, profilePostsQuery],
-      updateCache: expect.any(Function),
-    })
-    expect(synchronizationMocks.evict).toHaveBeenCalledWith({
-      fieldName: 'feed',
-      id: 'ROOT_QUERY',
+    expect(synchronizationMocks.feed).toHaveBeenCalledTimes(1)
+    expect(synchronizationMocks.profilePosts).toHaveBeenCalledWith({
+      first: 8,
+      userId: 'owner-1',
     })
     expect(synchronizationMocks.revalidatePublicHome).toHaveBeenCalledTimes(1)
+  })
+
+  it('uses explicit ownerId for profile refresh', async () => {
+    await expect(synchronizeDeletedPost('post-1', 'explicit-owner')).resolves.toBeUndefined()
+
+    expect(synchronizationMocks.profilePosts).toHaveBeenCalledWith({
+      first: 8,
+      userId: 'explicit-owner',
+    })
   })
 
   it('evicts the deleted PostEntity so post details cannot read it from cache', async () => {
@@ -76,22 +92,14 @@ describe('synchronizeDeletedPost', () => {
     expect(synchronizationMocks.evict).toHaveBeenCalledWith({
       id: 'PostEntity:post-1',
     })
-  })
-
-  it('evicts profile posts so a deleted post does not stay on profile pages', async () => {
-    await expect(synchronizeDeletedPost('profile-post')).resolves.toBeUndefined()
-
-    expect(synchronizationMocks.evict).toHaveBeenCalledWith({
-      fieldName: 'profilePosts',
-      id: 'ROOT_QUERY',
-    })
+    expect(synchronizationMocks.gc).toHaveBeenCalledTimes(1)
   })
 
   it('isolates and identifies a Feed synchronization failure', async () => {
     const feedError = new Error('Feed unavailable.')
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
 
-    synchronizationMocks.refetchQueries.mockRejectedValueOnce(feedError)
+    synchronizationMocks.feed.mockRejectedValueOnce(feedError)
 
     await expect(synchronizeDeletedPost('post-feed-failure')).resolves.toBeUndefined()
 
@@ -111,7 +119,7 @@ describe('synchronizeDeletedPost', () => {
 
     await expect(synchronizeDeletedPost('post-invalidation-failure')).resolves.toBeUndefined()
 
-    expect(synchronizationMocks.refetchQueries).toHaveBeenCalledTimes(1)
+    expect(synchronizationMocks.feed).toHaveBeenCalledTimes(1)
     expect(consoleError).toHaveBeenCalledWith('[DeletePost] post-delete synchronization failed', {
       operation: 'public-home',
       postId: 'post-invalidation-failure',

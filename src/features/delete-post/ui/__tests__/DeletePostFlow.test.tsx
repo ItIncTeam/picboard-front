@@ -225,7 +225,7 @@ describe('DeletePostFlow', () => {
     await clickButtonAndFlush(getButton(view.container, 'Yes'))
 
     expect(deletePostAction).toHaveBeenCalledWith({ postId: 'post-7' })
-    expect(synchronizePostDeletionAction).toHaveBeenCalledWith('post-7')
+    expect(synchronizePostDeletionAction).toHaveBeenCalledWith('post-7', undefined)
     expect(navigationMocks.router.replace).toHaveBeenCalledWith('/main')
   })
 
@@ -245,7 +245,7 @@ describe('DeletePostFlow', () => {
     await clickButtonAndFlush(getButton(view.container, 'Yes'))
 
     expect(deletePostAction).toHaveBeenCalledWith({ postId: 'post-7' })
-    expect(synchronizePostDeletionAction).toHaveBeenCalledWith('post-7')
+    expect(synchronizePostDeletionAction).toHaveBeenCalledWith('post-7', undefined)
     expect(onDeletedAction).toHaveBeenCalledTimes(1)
     expect(navigationMocks.router.replace).not.toHaveBeenCalled()
   })
@@ -283,7 +283,7 @@ describe('DeletePostFlow', () => {
     await clickButtonAndFlush(getButton(view.container, 'Yes'))
 
     await waitFor(() => {
-      expect(synchronizePostDeletionAction).toHaveBeenCalledWith('post-1')
+      expect(synchronizePostDeletionAction).toHaveBeenCalledWith('post-1', undefined)
     })
     expect(navigationMocks.router.replace).not.toHaveBeenCalled()
 

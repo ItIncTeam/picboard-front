@@ -310,7 +310,7 @@ describe('PostDetailsContent', () => {
     })
 
     await waitFor(() => expect(onCloseAction).toHaveBeenCalledTimes(1))
-    expect(synchronizationMocks.synchronizeDeletedPost).toHaveBeenCalledWith('post-1')
+    expect(synchronizationMocks.synchronizeDeletedPost).toHaveBeenCalledWith('post-1', 'owner-1')
     expect(navigationMocks.replace).not.toHaveBeenCalled()
   })
 
@@ -471,7 +471,7 @@ describe('PostDetailsContent', () => {
 
     await waitFor(() => expect(navigationMocks.replace).toHaveBeenCalledWith('/profile/owner-1'))
     expect(apiMocks.deletePost).toHaveBeenCalledWith({ postId: 'post-1' })
-    expect(synchronizationMocks.synchronizeDeletedPost).toHaveBeenCalledWith('post-1')
+    expect(synchronizationMocks.synchronizeDeletedPost).toHaveBeenCalledWith('post-1', 'owner-1')
   })
 
   it('deletes back to a safe returnTo path from profile', async () => {
