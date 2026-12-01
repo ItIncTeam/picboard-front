@@ -354,10 +354,17 @@ export function ProfilePage({ userId }: ProfilePageProps) {
     }
 
     const requestId = requestIdRef.current
+    const requestUserId = userId
+    const requestAfter = paginationEndCursor
     const paginationRevision = currentPaginationState.revision
     const paginationRequest = Symbol('profile-pagination-request')
     loadingMoreRequestRef.current = paginationRequest
-    setPaginationStatus({ error: false, isLoading: true, revision: paginationRevision, userId })
+    setPaginationStatus({
+      error: false,
+      isLoading: true,
+      revision: paginationRevision,
+      userId: requestUserId,
+    })
 
     try {
       const response = await apolloClient.query<ProfilePostsQueryData, ProfilePostsQueryVariables>({
@@ -366,9 +373,9 @@ export function ProfilePage({ userId }: ProfilePageProps) {
         query: profilePostsQuery,
         variables: {
           input: {
-            after: paginationEndCursor,
+            after: requestAfter,
             first: PROFILE_POSTS_PAGE_SIZE,
-            userId,
+            userId: requestUserId,
           },
         },
       })
@@ -384,15 +391,29 @@ export function ProfilePage({ userId }: ProfilePageProps) {
 
       if (!canUseNextConnection || !nextConnection) {
         setPaginationStatus((currentStatus) =>
-          currentStatus.userId === userId && currentStatus.revision === paginationRevision
+          currentStatus.userId === requestUserId && currentStatus.revision === paginationRevision
             ? { ...currentStatus, error: true, isLoading: false }
             : currentStatus,
         )
         return
       }
 
+      apolloClient.writeQuery({
+        data: {
+          profilePosts: nextConnection,
+        },
+        query: profilePostsQuery,
+        variables: {
+          input: {
+            after: requestAfter,
+            first: PROFILE_POSTS_PAGE_SIZE,
+            userId: requestUserId,
+          },
+        },
+      })
+
       setPaginationState((currentState) => {
-        if (currentState.userId !== userId || currentState.revision !== paginationRevision) {
+        if (currentState.userId !== requestUserId || currentState.revision !== paginationRevision) {
           return currentState
         }
 
@@ -410,7 +431,7 @@ export function ProfilePage({ userId }: ProfilePageProps) {
     } catch {
       if (requestIdRef.current === requestId) {
         setPaginationStatus((currentStatus) =>
-          currentStatus.userId === userId && currentStatus.revision === paginationRevision
+          currentStatus.userId === requestUserId && currentStatus.revision === paginationRevision
             ? { ...currentStatus, error: true, isLoading: false }
             : currentStatus,
         )
@@ -422,7 +443,7 @@ export function ProfilePage({ userId }: ProfilePageProps) {
       ) {
         loadingMoreRequestRef.current = null
         setPaginationStatus((currentStatus) =>
-          currentStatus.userId === userId && currentStatus.revision === paginationRevision
+          currentStatus.userId === requestUserId && currentStatus.revision === paginationRevision
             ? { ...currentStatus, isLoading: false }
             : currentStatus,
         )

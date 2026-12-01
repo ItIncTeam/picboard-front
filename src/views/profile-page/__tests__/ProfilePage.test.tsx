@@ -18,6 +18,7 @@ import { I18nProvider } from '@/shared/lib/i18n'
 import { ProfilePage } from '../ProfilePage'
 
 const apiMocks = vi.hoisted(() => ({
+  client: null as ApolloClient | null,
   getUser: vi.fn(),
   pendingAfterQueries: [] as Array<
     | { data?: ProfilePostsQueryData; error?: Error }
@@ -46,15 +47,16 @@ vi.mock('@/entities/user', () => ({
 
 vi.mock('@apollo/client/react', () => ({
   ApolloProvider: ({ children }: { children: React.ReactNode }) => children,
-  useApolloClient: () => ({
-    cache: {
-      extract: () => ({}),
-      identify: () => undefined,
+  useApolloClient: () =>
+    apiMocks.client ?? {
+      cache: {
+        extract: () => ({}),
+        identify: () => undefined,
+      },
+      query: apiMocks.query,
+      readQuery: apiMocks.readQuery,
+      writeQuery: apiMocks.writeQuery,
     },
-    query: apiMocks.query,
-    readQuery: apiMocks.readQuery,
-    writeQuery: apiMocks.writeQuery,
-  }),
   useQuery: (...args: unknown[]) => {
     apiMocks.useQuery(...args)
     return apiMocks.result
@@ -177,6 +179,58 @@ function createPost(id: string): PostEntity {
   }
 }
 
+function createCachedPost(id: string): PostEntity {
+  return { ...createPost(id), __typename: 'PostEntity' } as PostEntity
+}
+
+function bindRealApolloCache(): { apolloClient: ApolloClient; cache: InMemoryCache } {
+  const cache = new InMemoryCache()
+  const apolloClient = new ApolloClient({
+    cache,
+    link: new ApolloLink(
+      () =>
+        new Observable((observer) => {
+          observer.error(new Error('Unexpected Apollo network request in ProfilePage tests.'))
+        }),
+    ),
+  })
+
+  apiMocks.readQuery.mockImplementation((options) => apolloClient.readQuery(options))
+  apiMocks.writeQuery.mockImplementation(
+    (options: {
+      data?: ProfilePostsQueryData
+      query: typeof profilePostsQuery
+      variables?: { input?: { after?: string; first?: number; userId: string } }
+    }) => {
+      apolloClient.writeQuery({
+        data: options.data,
+        query: options.query,
+        variables: options.variables,
+      })
+      if (!options.variables?.input?.after && options.data?.profilePosts) {
+        apiMocks.result = {
+          ...apiMocks.result,
+          data: options.data,
+          variables: {
+            input: {
+              first: options.variables?.input?.first ?? 8,
+              userId: options.variables?.input?.userId ?? 'profile-user',
+            },
+          },
+        }
+      }
+    },
+  )
+  apiMocks.client = {
+    cache: apolloClient.cache,
+    query: apiMocks.query,
+    readQuery: apiMocks.readQuery,
+    writeQuery: apiMocks.writeQuery,
+  } as unknown as ApolloClient
+
+  return { apolloClient, cache }
+}
+
 function createConnection(
   posts: PostEntity[],
   options: { endCursor?: string | null; hasNextPage?: boolean } = {},
@@ -249,6 +303,7 @@ describe('ProfilePage', () => {
     }
 
     globalWithActEnvironment.IS_REACT_ACT_ENVIRONMENT = true
+    apiMocks.client = null
     apiMocks.getUser.mockReset()
     apiMocks.pendingAfterQueries.length = 0
     apiMocks.query.mockReset()
@@ -1548,6 +1603,266 @@ describe('ProfilePage', () => {
     expect(cachedFirstPage?.profilePosts.pageInfo).toEqual(firstPage.pageInfo)
     expect(JSON.stringify(cache.extract())).not.toContain('rejected-post-2')
     expect(JSON.stringify(cache.extract())).not.toContain('rejected-cursor-2')
+  })
+
+  it('writes the validated second page into Apollo cache and renders 8 + 8 posts', async () => {
+    const { cache } = bindRealApolloCache()
+    const firstPagePosts = Array.from({ length: 8 }, (_, index) =>
+      createCachedPost(`page1-${index + 1}`),
+    )
+    const secondPagePosts = Array.from({ length: 8 }, (_, index) =>
+      createCachedPost(`page2-${index + 1}`),
+    )
+    const firstPage = createConnection(firstPagePosts, {
+      endCursor: 'end-cursor-1',
+      hasNextPage: true,
+    })
+    const secondPage = createConnection(secondPagePosts, {
+      endCursor: 'end-cursor-2',
+      hasNextPage: false,
+    })
+
+    apiMocks.getUser.mockResolvedValue(createUser())
+    apiMocks.pendingAfterQueries.push({ data: { profilePosts: secondPage } })
+    apiMocks.query.mockImplementation(
+      async (options: {
+        variables?: { input?: { after?: string; first?: number; userId: string } }
+      }) => {
+        if (options.variables?.input?.after) {
+          const pending = apiMocks.pendingAfterQueries.shift()
+
+          if (!pending) {
+            throw new Error('Unexpected profile posts pagination query.')
+          }
+
+          return pending
+        }
+
+        return { data: { profilePosts: firstPage } }
+      },
+    )
+    apiMocks.result = {
+      data: { profilePosts: firstPage },
+      loading: false,
+      variables: { input: { first: 8, userId: 'profile-user' } },
+    }
+    cache.writeQuery({
+      data: { profilePosts: firstPage },
+      query: profilePostsQuery,
+      variables: { input: { first: 8, userId: 'profile-user' } },
+    })
+
+    const view = renderProfile()
+    mountedRoots.push(view)
+
+    await waitFor(() => expect(view.container.querySelectorAll('article')).toHaveLength(8))
+    await waitFor(() => expect(observerRecords.some(({ active }) => active)).toBe(true))
+    await triggerIntersection()
+
+    await waitFor(() => expect(view.container.querySelectorAll('article')).toHaveLength(16))
+    expect(apiMocks.writeQuery).toHaveBeenCalledWith({
+      data: { profilePosts: secondPage },
+      query: profilePostsQuery,
+      variables: {
+        input: { after: 'end-cursor-1', first: 8, userId: 'profile-user' },
+      },
+    })
+
+    const cachedSecondPage = cache.readQuery<ProfilePostsQueryData>({
+      query: profilePostsQuery,
+      variables: { input: { after: 'end-cursor-1', first: 8, userId: 'profile-user' } },
+    })
+    expect(cachedSecondPage?.profilePosts.edges.map(({ node }) => node.id)).toEqual(
+      secondPagePosts.map(({ id }) => id),
+    )
+    expect(cache.extract()['PostEntity:page2-1']).toBeTruthy()
+    expect(view.container.querySelector('img[alt="page2-8.jpg"]')).toBeInstanceOf(HTMLImageElement)
+  })
+
+  it('hides a deleted first-page post immediately without waiting for polling', async () => {
+    const { cache } = bindRealApolloCache()
+    const firstPage = createConnection(
+      [createCachedPost('keep-1'), createCachedPost('delete-me'), createCachedPost('keep-2')],
+      { endCursor: 'end-cursor-1', hasNextPage: false },
+    )
+
+    apiMocks.getUser.mockResolvedValue(createUser())
+    apiMocks.query.mockResolvedValue({ data: { profilePosts: firstPage } })
+    apiMocks.result = {
+      data: { profilePosts: firstPage },
+      loading: false,
+      variables: { input: { first: 8, userId: 'profile-user' } },
+    }
+    cache.writeQuery({
+      data: { profilePosts: firstPage },
+      query: profilePostsQuery,
+      variables: { input: { first: 8, userId: 'profile-user' } },
+    })
+
+    const view = renderProfile()
+    mountedRoots.push(view)
+
+    await waitFor(() => expect(view.container.querySelectorAll('article')).toHaveLength(3))
+
+    const deletedPostCacheId = cache.identify({
+      __typename: 'PostEntity',
+      id: 'delete-me',
+    })
+    expect(deletedPostCacheId).toBeTruthy()
+    cache.evict({ id: deletedPostCacheId! })
+    cache.gc()
+
+    act(() => renderProfilePage(view.root, 'profile-user'))
+
+    await waitFor(() => expect(view.container.querySelectorAll('article')).toHaveLength(2))
+    expect(view.container.querySelector('img[alt="delete-me.jpg"]')).toBeNull()
+    expect(view.container.querySelector('img[alt="keep-1.jpg"]')).toBeInstanceOf(HTMLImageElement)
+    expect(view.container.querySelector('img[alt="keep-2.jpg"]')).toBeInstanceOf(HTMLImageElement)
+  })
+
+  it('hides a deleted second-page post immediately without waiting for polling', async () => {
+    const { cache } = bindRealApolloCache()
+    const firstPage = createConnection([createCachedPost('page1-1')], {
+      endCursor: 'end-cursor-1',
+      hasNextPage: true,
+    })
+    const secondPage = createConnection(
+      [createCachedPost('page2-keep'), createCachedPost('page2-delete')],
+      { endCursor: 'end-cursor-2', hasNextPage: false },
+    )
+
+    apiMocks.getUser.mockResolvedValue(createUser())
+    apiMocks.pendingAfterQueries.push({ data: { profilePosts: secondPage } })
+    apiMocks.query.mockImplementation(
+      async (options: {
+        variables?: { input?: { after?: string; first?: number; userId: string } }
+      }) => {
+        if (options.variables?.input?.after) {
+          const pending = apiMocks.pendingAfterQueries.shift()
+
+          if (!pending) {
+            throw new Error('Unexpected profile posts pagination query.')
+          }
+
+          return pending
+        }
+
+        return { data: { profilePosts: firstPage } }
+      },
+    )
+    apiMocks.result = {
+      data: { profilePosts: firstPage },
+      loading: false,
+      variables: { input: { first: 8, userId: 'profile-user' } },
+    }
+    cache.writeQuery({
+      data: { profilePosts: firstPage },
+      query: profilePostsQuery,
+      variables: { input: { first: 8, userId: 'profile-user' } },
+    })
+
+    const view = renderProfile()
+    mountedRoots.push(view)
+
+    await waitFor(() => expect(view.container.querySelectorAll('article')).toHaveLength(1))
+    await triggerIntersection()
+    await waitFor(() => expect(view.container.querySelectorAll('article')).toHaveLength(3))
+
+    const deletedPostCacheId = cache.identify({
+      __typename: 'PostEntity',
+      id: 'page2-delete',
+    })
+    expect(deletedPostCacheId).toBeTruthy()
+    cache.evict({ id: deletedPostCacheId! })
+    cache.gc()
+
+    act(() => renderProfilePage(view.root, 'profile-user'))
+
+    await waitFor(() => expect(view.container.querySelectorAll('article')).toHaveLength(2))
+    expect(view.container.querySelector('img[alt="page2-delete.jpg"]')).toBeNull()
+    expect(view.container.querySelector('img[alt="page2-keep.jpg"]')).toBeInstanceOf(
+      HTMLImageElement,
+    )
+    expect(view.container.querySelector('img[alt="page1-1.jpg"]')).toBeInstanceOf(HTMLImageElement)
+  })
+
+  it('keeps loaded pagination after a successful first-page poll', async () => {
+    vi.useFakeTimers()
+    const { cache } = bindRealApolloCache()
+    const firstPage = createConnection(
+      Array.from({ length: 8 }, (_, index) => createCachedPost(`page1-${index + 1}`)),
+      { endCursor: 'end-cursor-1', hasNextPage: true },
+    )
+    const secondPage = createConnection(
+      Array.from({ length: 8 }, (_, index) => createCachedPost(`page2-${index + 1}`)),
+      { endCursor: 'end-cursor-2', hasNextPage: false },
+    )
+    const polledFirstPage = createConnection(
+      Array.from({ length: 8 }, (_, index) => createCachedPost(`page1-${index + 1}`)),
+      { endCursor: 'end-cursor-1', hasNextPage: true },
+    )
+
+    apiMocks.getUser.mockResolvedValue(createUser())
+    apiMocks.pendingAfterQueries.push({ data: { profilePosts: secondPage } })
+    let firstPageRequests = 0
+    apiMocks.query.mockImplementation(
+      async (options: {
+        variables?: { input?: { after?: string; first?: number; userId: string } }
+      }) => {
+        if (options.variables?.input?.after) {
+          const pending = apiMocks.pendingAfterQueries.shift()
+
+          if (!pending) {
+            throw new Error('Unexpected profile posts pagination query.')
+          }
+
+          return pending
+        }
+
+        firstPageRequests += 1
+        return {
+          data: {
+            profilePosts: firstPageRequests === 1 ? firstPage : polledFirstPage,
+          },
+        }
+      },
+    )
+    apiMocks.result = {
+      data: { profilePosts: firstPage },
+      loading: false,
+      variables: { input: { first: 8, userId: 'profile-user' } },
+    }
+    cache.writeQuery({
+      data: { profilePosts: firstPage },
+      query: profilePostsQuery,
+      variables: { input: { first: 8, userId: 'profile-user' } },
+    })
+
+    const view = renderProfile()
+    mountedRoots.push(view)
+
+    await act(async () => {
+      vi.advanceTimersByTime(0)
+      await Promise.resolve()
+    })
+    await waitFor(() => expect(view.container.querySelectorAll('article')).toHaveLength(8))
+    await triggerIntersection()
+    await waitFor(() => expect(view.container.querySelectorAll('article')).toHaveLength(16))
+
+    await act(async () => {
+      vi.advanceTimersByTime(60_000)
+      await Promise.resolve()
+    })
+
+    expect(view.container.querySelectorAll('article')).toHaveLength(16)
+    expect(view.container.querySelector('img[alt="page2-8.jpg"]')).toBeInstanceOf(HTMLImageElement)
+    expect(
+      cache.readQuery<ProfilePostsQueryData>({
+        query: profilePostsQuery,
+        variables: { input: { after: 'end-cursor-1', first: 8, userId: 'profile-user' } },
+      })?.profilePosts.edges,
+    ).toHaveLength(8)
+    vi.useRealTimers()
   })
 
   it('ignores a stale profile A refresh after switching to profile B', async () => {
