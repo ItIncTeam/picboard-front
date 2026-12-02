@@ -1,8 +1,8 @@
-import { feedQuery } from '@/entities/post'
+import { feed, PROFILE_POSTS_PAGE_SIZE, profilePosts } from '@/entities/post'
 import { revalidatePublicHome } from '@/entities/post/server'
 import { apolloClient } from '@/shared/api'
 
-type PostUpdateSyncOperation = 'feed' | 'public-home'
+type PostUpdateSyncOperation = 'feed' | 'profile-posts' | 'public-home'
 
 function startSyncOperation(operation: () => PromiseLike<unknown> | unknown): Promise<unknown> {
   try {
@@ -20,26 +20,46 @@ function logSyncFailure(operation: PostUpdateSyncOperation, postId: string, reas
   })
 }
 
+function readPostOwnerId(postId: string): string | null {
+  const cacheId = apolloClient.cache.identify({
+    __typename: 'PostEntity',
+    id: postId,
+  })
+
+  if (!cacheId) {
+    return null
+  }
+
+  const cacheSnapshot = apolloClient.cache.extract() as Record<string, unknown>
+  const cachedPost = cacheSnapshot[cacheId] as { ownerId?: unknown } | undefined
+
+  return typeof cachedPost?.ownerId === 'string' ? cachedPost.ownerId : null
+}
+
 export async function synchronizeUpdatedPost(postId: string): Promise<void> {
-  const feedSync = startSyncOperation(() =>
-    apolloClient.refetchQueries({
-      include: [feedQuery],
-      updateCache(cache) {
-        cache.evict({
-          fieldName: 'feed',
-          id: 'ROOT_QUERY',
-        })
-      },
-    }),
-  )
+  const ownerId = readPostOwnerId(postId)
+  const feedSync = startSyncOperation(() => feed())
+  const profilePostsSync = ownerId
+    ? startSyncOperation(() =>
+        profilePosts({
+          first: PROFILE_POSTS_PAGE_SIZE,
+          userId: ownerId,
+        }),
+      )
+    : Promise.resolve()
   const publicHomeInvalidation = startSyncOperation(revalidatePublicHome)
-  const [feedResult, publicHomeResult] = await Promise.allSettled([
+  const [feedResult, profilePostsResult, publicHomeResult] = await Promise.allSettled([
     feedSync,
+    profilePostsSync,
     publicHomeInvalidation,
   ])
 
   if (feedResult.status === 'rejected') {
     logSyncFailure('feed', postId, feedResult.reason)
+  }
+
+  if (profilePostsResult.status === 'rejected') {
+    logSyncFailure('profile-posts', postId, profilePostsResult.reason)
   }
 
   if (publicHomeResult.status === 'rejected') {

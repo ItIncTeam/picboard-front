@@ -1,18 +1,33 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { feedQuery } from '@/entities/post'
+import type * as PostEntityModule from '@/entities/post'
 
 import { synchronizeUpdatedPost } from './synchronizeUpdatedPost'
 
 const synchronizationMocks = vi.hoisted(() => ({
-  evict: vi.fn(),
-  refetchQueries: vi.fn(),
+  extract: vi.fn(),
+  feed: vi.fn(),
+  identify: vi.fn(),
+  profilePosts: vi.fn(),
   revalidatePublicHome: vi.fn(),
 }))
 
+vi.mock('@/entities/post', async () => {
+  const actual = await vi.importActual<typeof PostEntityModule>('@/entities/post')
+
+  return {
+    ...actual,
+    feed: synchronizationMocks.feed,
+    profilePosts: synchronizationMocks.profilePosts,
+  }
+})
+
 vi.mock('@/shared/api', () => ({
   apolloClient: {
-    refetchQueries: synchronizationMocks.refetchQueries,
+    cache: {
+      extract: synchronizationMocks.extract,
+      identify: synchronizationMocks.identify,
+    },
   },
 }))
 
@@ -22,38 +37,45 @@ vi.mock('@/entities/post/server', () => ({
 
 describe('synchronizeUpdatedPost', () => {
   beforeEach(() => {
-    synchronizationMocks.evict.mockReset()
-    synchronizationMocks.refetchQueries.mockReset()
+    synchronizationMocks.extract.mockReset()
+    synchronizationMocks.feed.mockReset()
+    synchronizationMocks.identify.mockReset()
+    synchronizationMocks.profilePosts.mockReset()
     synchronizationMocks.revalidatePublicHome.mockReset()
-    synchronizationMocks.refetchQueries.mockImplementation(
-      ({
-        updateCache,
-      }: {
-        updateCache: (cache: { evict: typeof synchronizationMocks.evict }) => void
-      }) => {
-        updateCache({ evict: synchronizationMocks.evict })
-
-        return Promise.resolve([])
-      },
-    )
+    synchronizationMocks.feed.mockResolvedValue([])
+    synchronizationMocks.profilePosts.mockResolvedValue({
+      edges: [],
+      pageInfo: { endCursor: null, hasNextPage: false, startCursor: null },
+    })
     synchronizationMocks.revalidatePublicHome.mockResolvedValue(undefined)
+    synchronizationMocks.identify.mockReturnValue('PostEntity:post-1')
+    synchronizationMocks.extract.mockReturnValue({
+      'PostEntity:post-1': { ownerId: 'owner-1' },
+    })
   })
 
   afterEach(() => {
     vi.restoreAllMocks()
   })
 
-  it('evicts ROOT_QUERY.feed, refetches active Feed, and invalidates Public Home', async () => {
+  it('refreshes feed and owner profile through validated queries and invalidates Public Home', async () => {
     await expect(synchronizeUpdatedPost('post-1')).resolves.toBeUndefined()
 
-    expect(synchronizationMocks.refetchQueries).toHaveBeenCalledWith({
-      include: [feedQuery],
-      updateCache: expect.any(Function),
+    expect(synchronizationMocks.feed).toHaveBeenCalledTimes(1)
+    expect(synchronizationMocks.profilePosts).toHaveBeenCalledWith({
+      first: 8,
+      userId: 'owner-1',
     })
-    expect(synchronizationMocks.evict).toHaveBeenCalledWith({
-      fieldName: 'feed',
-      id: 'ROOT_QUERY',
-    })
+    expect(synchronizationMocks.revalidatePublicHome).toHaveBeenCalledTimes(1)
+  })
+
+  it('skips profile refresh when owner id is unavailable', async () => {
+    synchronizationMocks.identify.mockReturnValue(undefined)
+
+    await expect(synchronizeUpdatedPost('post-1')).resolves.toBeUndefined()
+
+    expect(synchronizationMocks.feed).toHaveBeenCalledTimes(1)
+    expect(synchronizationMocks.profilePosts).not.toHaveBeenCalled()
     expect(synchronizationMocks.revalidatePublicHome).toHaveBeenCalledTimes(1)
   })
 
@@ -61,7 +83,7 @@ describe('synchronizeUpdatedPost', () => {
     const feedError = new Error('Feed unavailable.')
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
 
-    synchronizationMocks.refetchQueries.mockRejectedValueOnce(feedError)
+    synchronizationMocks.feed.mockRejectedValueOnce(feedError)
 
     await expect(synchronizeUpdatedPost('post-feed-failure')).resolves.toBeUndefined()
 
@@ -81,7 +103,7 @@ describe('synchronizeUpdatedPost', () => {
 
     await expect(synchronizeUpdatedPost('post-invalidation-failure')).resolves.toBeUndefined()
 
-    expect(synchronizationMocks.refetchQueries).toHaveBeenCalledTimes(1)
+    expect(synchronizationMocks.feed).toHaveBeenCalledTimes(1)
     expect(consoleError).toHaveBeenCalledWith('[EditPost] post-update synchronization failed', {
       operation: 'public-home',
       postId: 'post-invalidation-failure',
