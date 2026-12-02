@@ -22,13 +22,15 @@ Backend #31/#32/#34 merged 11 ноября, #35 — 12 ноября. Production 
 
 ### Статусы всех задач
 
+Строки D1.1–D1.6 ниже учитывают реализацию Public Profile SSR после аудита от 2026-11-14.
+
 | Задача | Статус      | Доказательство и остаток                                                                                                                                                          |
 | ------ | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| D1.1   | DONE        | `views/profile-page/ProfileHeader.tsx`: props UI, counters, owner settings; #171/#174. Рабочий ProfilePage пока дублирует шапку без counters; подключение — D1.4.                 |
+| D1.1   | DONE        | `views/profile-page/ProfileHeader.tsx`: props UI, counters, owner settings; #171/#174. ProfilePage использует эту шапку с counters «—».                                           |
 | D1.2   | DONE        | `ProfilePage.tsx` → `PostGrid` с canonical href и returnTo; #172/#184.                                                                                                            |
-| D1.3   | PARTIAL     | Public User/avatar foundation есть, но usersApi ещё запрашивает удалённый bio. Нужны aboutMe, общая operation, loader и InitialProfileData; counters «—» не блокируют SSR.        |
-| D1.4   | PARTIAL     | Route adapter передаёт только userId; `ProfilePage` — client component с getUser в effect. Есть error boundary (#180), но нет Profile SSR/metadata/server notFound.               |
-| D1.5   | NOT STARTED | Нет Profile seed/baseline/skipToken; текущий useQuery стартует на клиенте. Post seed не закрывает эту задачу.                                                                     |
+| D1.3   | DONE        | #199/#200: aboutMe, анонимный no-store loader и InitialProfileData с User и первой страницей постов.                                                                              |
+| D1.4   | DONE        | Серверный маршрут и metadata используют общий loader. ProfilePage сразу рендерит профиль и посты с counters «—». Подтверждённое отсутствие пользователя обрабатывает notFound().  |
+| D1.5   | NOT STARTED | Начальное отображение использует SSR props. Route-local Apollo seed и переключение на кэш по baseline ещё не реализованы.                                                         |
 | D1.6   | PARTIAL     | `ProfilePage.tsx`: fetchMore, history, pollInterval 60000, защита request/revision; нет сброса по SSR baseline. Backend ordering уже реализован, см. контракт.                    |
 | D1.7   | DONE        | #194: currentUserApi и session CurrentUser/Me. Новый Me уже в backend dev (#31); production session flow не принят.                                                               |
 | D1.8   | DONE        | #195: updateProfile no-cache и guarded synchronizer в session-management. Live сохранение не подтверждено.                                                                        |
@@ -72,7 +74,7 @@ P0 — сначала, P1 — после указанных зависимост
 | Разработчик | Следующий небольшой PR                                                                        | Файлы (исключительное владение)                                                                                                                                                    | Критерии готовности                                                                                                                                                                                                                                                                                                                            |
 | ----------- | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Семён       | P0: Public User aboutMe; затем D1.3 loader                                                    | `entities/user/api/usersApi.ts`, `views/profile-page/api/*`                                                                                                                        | Исправить selection/тип/чтение bio → aboutMe под backend dev; согласовать production rollout. Один anonymous no-store POST: User+posts, counters не запрашивать, UI «—», baselineKey; errors по решению 30.                                                                                                                                    |
-| Семён       | P1: D1.4–D1.5 SSR + seed, затем D1.6 continuation                                             | `views/profile-page/*`, `app/(app-shell)/(profile)/profile/[userId]/*`                                                                                                             | SSR без ожидания counters, единый page/metadata fetch, 404/retry, seed без browser initial fetch; baseline reset и локальные polling/fetchMore errors. Полная совместимость posts зависит от D2.8.                                                                                                                                             |
+| Семён       | P1: D1.5 Apollo seed, затем D1.6 continuation                                                 | `views/profile-page/*`, `app/(app-shell)/(profile)/profile/[userId]/*`                                                                                                             | Seed без browser initial fetch, baseline reset и локальные polling/fetchMore errors. D1.4 и D2.8 реализованы.                                                                                                                                                                                                                                  |
 | Никита      | P0: D2.8 nullable author/fallback/partial responses; затем приёмка D2.1–D2.7                  | `views/post-details-page/*`, `widgets/post-details-modal/*`, `entities/post/*`, существующие PublicPostCard/PublicPostsGrid                                                        | Типы, validator, UI/metadata и feed/profilePosts: author null допустим; author-related errors.path проверяются до cache/display. Не скрывать все errors через errorPolicy: all. Direct/modal/cache/edit/delete не переписывать.                                                                                                                |
 | Ксения      | P0: точечная validation/errors сверка #31; P1: D3.8 export/upload, set/replace, delete и sync | `features/edit-profile/model/editProfileErrors*`, `editProfileValues*`, `features/edit-profile-avatar/*`, `entities/user/api/currentUserApi.ts` и `current-user.ts`                | DATE_IN_FUTURE, календарные даты, минимум одна буква в имени, Country not found, пустой aboutMe → null; dirtyFields сохранить. Upload AVATAR по Save, READY до set. После set/delete перечитать Me с guarded sync; публичный User обновить отдельно. Не повторять D1.7/D1.8/D3.7. Изменение UI validation согласовать с Женей последовательно. |
 | Женя        | P0: D3.3 lookup API/async UI, затем wiring settings                                           | `entities/user/api/locationApi.ts` (предлагаемый), `features/edit-profile/ui/*`, `features/edit-profile/model/types.ts`, `features/edit-profile/index.ts`, `views/settings-page/*` | Backend #28/#31 merged: countries cache, cities debounce около 250 ms, loading/error/retry, reset City, защита от старых ответов, selected prefill вне поиска. Пара ID/null только при изменении локации. Avatar компоновать после готового API Ксении.                                                                                        |
@@ -185,9 +187,8 @@ Dev 2 меняет общее Link-поведение `PostCard`, `PublicPostCar
 
 ### D1.3. Начальные данные Public Profile
 
-**Статус:** PARTIAL. Public User/avatar foundation есть, но usersApi запрашивает удалённый
-bio. Нужны aboutMe и совместимое чтение в ProfilePage, общая operation, loader и InitialProfileData.
-Сейчас ProfilePage использует avatar?.url и PersonIcon fallback; counters не показывает.
+**Статус:** DONE (#199/#200). Public User использует aboutMe, а loadInitialProfile
+возвращает InitialProfileData с пользователем и первой страницей постов.
 
 **Цель:** получить пользователя и первую страницу profilePosts одним anonymous GraphQL POST.
 Недоступные counters показывать как «—» только в UI, не запрашивать и не seed'ить.
@@ -206,6 +207,11 @@ bio. Нужны aboutMe и совместимое чтение в ProfilePage, �
 payload, nullable author, user null, id/\_\_typename, отсутствие counters в GraphQL/cache.
 
 ### D1.4. Public Profile SSR, metadata и ошибки маршрута
+
+**Статус:** IMPLEMENTED. Страница и metadata используют общий `React.cache()` loader.
+SSR и первый hydration render используют `InitialProfileData`. Начальные browser-запросы
+пропускаются, действующие polling и пагинация сохраняются. Apollo seed относится к D1.5,
+сброс по новому baseline — к D1.6. Добавлены тесты с моками для SSR, metadata, 404 и ошибок.
 
 **Цель:** перевести `/profile/[userId]` на атомарный публичный SSR.
 

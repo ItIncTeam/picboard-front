@@ -1,3 +1,4 @@
+import { cache } from 'react'
 import { z } from 'zod'
 
 import { PROFILE_POSTS_PAGE_SIZE } from '@/entities/post/api/profilePostsConstants'
@@ -43,3 +44,5 @@ export async function loadInitialProfile(userId: string): Promise<InitialProfile
 
   return { user: data.user, posts: data.profilePosts, baselineKey: crypto.randomUUID() }
 }
+
+export const getCachedInitialProfile = cache(loadInitialProfile)

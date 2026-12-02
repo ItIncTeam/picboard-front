@@ -297,14 +297,13 @@ nullable `avatar { id url }`; `profilePictureFileId` не используетс
 
 ### Уточнение исполнения решений на 2026-11-14
 
-Решения 2–7 и 36 для Public Profile остаются целевыми: текущий ProfilePage client-only;
-наличие route error boundary не означает завершённый SSR. D1.3–D1.6 продолжаются с UI counters «—»
-без ожидания backend counters; ordering/cursors уже реализованы. Новые правила counters и
-nullable author зафиксированы выше, но ещё не реализованы на frontend.
+D1.3–D1.4 реализуют анонимную загрузку и SSR Public Profile, общие данные для metadata и
+UI counters «—». Начальный рендер использует серверные данные. Apollo seed и сброс истории по
+новому baseline остаются в D1.5–D1.6. Nullable author поддерживается в D2.8.
 
 Country/City (#28), профиль/Me/aboutMe (#31), set/delete Avatar (#32/#34) и nullable author (#35)
 есть в backend dev `3b151ac`; production rollout не подтверждён. Public User selection frontend
-ещё содержит удалённый bio и требует точечной правки. D1.7/D1.8, D2.1–D2.7 и D3.7 не повторять;
+использует aboutMe. D1.7/D1.8, D2.1–D2.7 и D3.7 не повторять;
 #196 целиком не переносить. Export/upload Avatar остаются в D3.8, отдельно от RHF.
 
 Актуальные статусы, эксклюзивные владельцы файлов и критерии PR находятся в

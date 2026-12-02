@@ -14,6 +14,7 @@ import {
 import type { PublicUser } from '@/entities/user'
 import { I18nProvider } from '@/shared/lib/i18n'
 
+import type { InitialProfileData } from '../api'
 import { ProfilePage } from '../ProfilePage'
 
 const apiMocks = vi.hoisted(() => ({
@@ -233,6 +234,80 @@ describe('ProfilePage cache reactivity', () => {
     })
     mountedRoots.length = 0
     vi.unstubAllGlobals()
+  })
+
+  it('renders server posts over a stale cache without an initial browser request', async () => {
+    const request = vi.fn(() => {
+      throw new Error('Unexpected browser request')
+    })
+    const client = new ApolloClient({ cache: new InMemoryCache(), link: new ApolloLink(request) })
+    const variables = { input: { first: 8, userId: 'profile-user' } }
+    client.writeQuery({
+      data: { profilePosts: createConnection([createCachedPost('stale-post')]) },
+      query: profilePostsQuery,
+      variables,
+    })
+
+    const initialData: InitialProfileData = {
+      baselineKey: 'server-baseline',
+      user: { ...createUser(), __typename: 'User', avatar: null },
+      posts: {
+        __typename: 'PostConnection',
+        edges: [
+          {
+            __typename: 'PostEdge',
+            cursor: 'server-cursor',
+            node: {
+              __typename: 'PostEntity',
+              id: 'ssr-post',
+              ownerId: 'profile-user',
+              author: null,
+              attachments: [],
+              createdAt: '2026-08-20T12:00:00.000Z',
+              updatedAt: '2026-08-20T12:00:00.000Z',
+              description: null,
+            },
+          },
+        ],
+        pageInfo: {
+          __typename: 'PageInfo',
+          startCursor: 'server-cursor',
+          endCursor: 'server-cursor',
+          hasNextPage: false,
+        },
+      },
+    }
+    const container = document.createElement('div')
+    const root = createRoot(container)
+    document.body.append(container)
+    mountedRoots.push({ container, root })
+    act(() => {
+      root.render(
+        <ApolloProvider client={client}>
+          <I18nProvider>
+            <ProfilePage initialData={initialData} userId="profile-user" />
+          </I18nProvider>
+        </ApolloProvider>,
+      )
+    })
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+
+    expect(container.querySelector('a[href^="/posts/ssr-post?"]')).toBeTruthy()
+    expect(container.querySelector('a[href^="/posts/stale-post?"]')).toBeNull()
+    expect(container.querySelector('[data-testid="profile-header-skeleton"]')).toBeNull()
+    expect(apiMocks.getUser).not.toHaveBeenCalled()
+    expect(request).not.toHaveBeenCalled()
+
+    act(() => {
+      client.writeQuery({
+        data: { profilePosts: { ...initialData.posts, edges: [] } },
+        query: profilePostsQuery,
+        variables,
+      })
+    })
+    await waitFor(() => expect(container.querySelectorAll('article')).toHaveLength(0))
   })
 
   it('removes a deleted history post immediately without remount or polling', async () => {
