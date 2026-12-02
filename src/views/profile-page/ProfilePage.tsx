@@ -1,30 +1,77 @@
 'use client'
 
-import Image from 'next/image'
-import Link from 'next/link'
-import { useQuery } from '@apollo/client/react'
-import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import { gql } from '@apollo/client'
+import type { ApolloClient } from '@apollo/client/core'
+import { CombinedGraphQLErrors } from '@apollo/client/errors'
+import { skipToken, useApolloClient, useFragment, useQuery } from '@apollo/client/react'
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 
 import {
+  isConsistentProfilePostsAuthorError,
+  isPostConnection,
   mapPostEntitiesToPosts,
   PostGrid,
   PROFILE_POSTS_PAGE_SIZE,
   profilePostsQuery,
   type PageInfo,
+  type PostConnection,
   type PostEntity,
   type ProfilePostsQueryData,
   type ProfilePostsQueryVariables,
 } from '@/entities/post'
-import { getUser, type PublicUser } from '@/entities/user'
+import { getUser, userQuery, type PublicUser } from '@/entities/user'
 import { useSession } from '@/features/auth/session-management'
-import { PersonIcon } from '@/shared/assets'
 import { useI18n } from '@/shared/lib/i18n'
 import { Button } from '@/shared/ui/button'
 import { RoutePlaceholder } from '@/views/route-placeholder'
 
+import type { InitialProfileData } from './api'
+import { ProfileHeader } from './ProfileHeader'
 import styles from './profile-page.module.css'
 
+const profilePostPresenceFragment = gql`
+  fragment ProfilePostCachePresence on PostEntity {
+    id
+  }
+`
+
+type ProfilePostPresenceTickerProps = {
+  onPresenceChangeAction: () => void
+  postId: string
+}
+
+function ProfilePostPresenceTicker({
+  onPresenceChangeAction,
+  postId,
+}: ProfilePostPresenceTickerProps) {
+  const { complete } = useFragment({
+    fragment: profilePostPresenceFragment,
+    from: {
+      __typename: 'PostEntity',
+      id: postId,
+    },
+  })
+  const previousCompleteRef = useRef<boolean | null>(null)
+
+  useEffect(() => {
+    if (previousCompleteRef.current === null) {
+      previousCompleteRef.current = complete
+      return
+    }
+
+    if (previousCompleteRef.current === complete) {
+      return
+    }
+
+    previousCompleteRef.current = complete
+    onPresenceChangeAction()
+  }, [complete, onPresenceChangeAction])
+
+  return null
+}
+
 type ProfilePageProps = {
+  initialData?: InitialProfileData
   userId: string
 }
 
@@ -48,6 +95,32 @@ type PaginationStatus = {
   isLoading: boolean
   revision: number
   userId: string
+}
+
+type ProfilePostsRequestStatus = {
+  status: 'error' | 'loading' | 'ready'
+  userId: string
+}
+
+function areAllowedProfilePostsErrors(
+  error: Error | undefined,
+  connection: PostConnection | undefined,
+): boolean {
+  if (!connection || !isPostConnection(connection)) {
+    return false
+  }
+
+  if (!error) {
+    return true
+  }
+
+  if (!CombinedGraphQLErrors.is(error)) {
+    return false
+  }
+
+  return error.errors.every((graphQLError) =>
+    isConsistentProfilePostsAuthorError(graphQLError.path, connection),
+  )
 }
 
 function mergePosts(currentPosts: PostEntity[], nextPosts: PostEntity[]): PostEntity[] {
@@ -74,6 +147,37 @@ function createPaginationState(userId: string): PaginationState {
   }
 }
 
+function firstPageVariables(userId: string): ProfilePostsQueryVariables {
+  return { input: { first: PROFILE_POSTS_PAGE_SIZE, userId } }
+}
+
+function isHeadInsert(previousPosts: PostEntity[], currentPosts: PostEntity[]): boolean {
+  const previousFirstId = previousPosts[0]?.id
+
+  if (!previousFirstId) {
+    return false
+  }
+
+  const previousFirstIndexInCurrent = currentPosts.findIndex(({ id }) => id === previousFirstId)
+
+  return previousFirstIndexInCurrent > 0
+}
+
+function isCachedPostPresent(apolloClient: ApolloClient, postId: string): boolean {
+  const cacheId = apolloClient.cache.identify({
+    __typename: 'PostEntity',
+    id: postId,
+  })
+
+  if (!cacheId) {
+    return true
+  }
+
+  const cacheSnapshot = apolloClient.cache.extract() as Record<string, unknown>
+
+  return cacheSnapshot[cacheId] !== undefined
+}
+
 function reconcileFirstPage(
   state: PaginationState,
   firstPagePosts: PostEntity[],
@@ -97,19 +201,40 @@ function reconcileFirstPage(
   }
 
   const currentFirstPageIds = new Set(firstPagePosts.map(({ id }) => id))
-  const displacedPosts = state.firstPageSnapshot.filter(({ id }) => !currentFirstPageIds.has(id))
+  const removedFromFirstPage = state.firstPageSnapshot.filter(
+    ({ id }) => !currentFirstPageIds.has(id),
+  )
+
+  if (isHeadInsert(state.firstPageSnapshot, firstPagePosts)) {
+    return {
+      ...state,
+      firstPageSnapshot: firstPagePosts,
+      history: mergePosts(removedFromFirstPage, state.history),
+      pageInfo: firstPageInfo,
+      revision: state.revision + 1,
+    }
+  }
+
+  const removedIds = new Set(removedFromFirstPage.map(({ id }) => id))
 
   return {
     ...state,
     firstPageSnapshot: firstPagePosts,
-    history: mergePosts(displacedPosts, state.history),
+    history: state.history.filter(({ id }) => !removedIds.has(id)),
     pageInfo: firstPageInfo,
     revision: state.revision + 1,
   }
 }
 
-export function ProfilePage({ userId }: ProfilePageProps) {
+export function ProfilePage(props: ProfilePageProps) {
+  const { initialData, userId } = props
+  const key = initialData ? JSON.stringify([userId, initialData.baselineKey]) : undefined
+  return <ProfilePageContent key={key} {...props} />
+}
+
+function ProfilePageContent({ initialData, userId }: ProfilePageProps) {
   const { t } = useI18n()
+  const apolloClient = useApolloClient()
   const { status: sessionStatus, user: sessionUser } = useSession()
   const [profileUserState, setProfileUserState] = useState<ProfileUserState>({
     status: 'loading',
@@ -125,63 +250,201 @@ export function ProfilePage({ userId }: ProfilePageProps) {
     revision: 0,
     userId,
   })
-  const requestIdRef = useRef(0)
+  const [profilePostsRequestStatus, setProfilePostsRequestStatus] =
+    useState<ProfilePostsRequestStatus>({
+      status: 'loading',
+      userId,
+    })
+  const requestIdRef = useRef<symbol | null>(null)
   const loadingMoreRequestRef = useRef<symbol | null>(null)
+  const paginationGuardRef = useRef({
+    endCursor: null as string | null,
+    revision: 0,
+    userId,
+  })
   const sentinelRef = useRef<HTMLDivElement>(null)
-  const {
-    data: profilePostsData,
-    error: profilePostsError,
-    fetchMore,
-    loading: profilePostsLoading,
-    refetch: refetchProfilePosts,
-    variables: profilePostsVariables,
-  } = useQuery<ProfilePostsQueryData, ProfilePostsQueryVariables>(profilePostsQuery, {
-    notifyOnNetworkStatusChange: false,
-    pollInterval: 60_000,
-    variables: {
-      input: { first: PROFILE_POSTS_PAGE_SIZE, userId },
-    },
+  const [cachePresenceEpoch, setCachePresenceEpoch] = useState(0)
+  const [seededBaselineKey, setSeededBaselineKey] = useState<string>()
+  const seededClientRef = useRef<ApolloClient | null>(null)
+  const hasInitialData = Boolean(initialData)
+  const canReadCache = !initialData || seededBaselineKey === initialData.baselineKey
+
+  useEffect(() => {
+    if (!initialData || seededClientRef.current === apolloClient) return
+
+    apolloClient.cache.batch({
+      update(cache) {
+        cache.writeQuery({
+          query: profilePostsQuery,
+          variables: firstPageVariables(userId),
+          data: { profilePosts: initialData.posts },
+        })
+        cache.writeQuery({
+          query: userQuery,
+          variables: { id: userId },
+          data: { user: initialData.user },
+        })
+      },
+    })
+    seededClientRef.current = apolloClient
+    setSeededBaselineKey(initialData.baselineKey)
+  }, [apolloClient, initialData, userId])
+
+  const { data: profilePostsData, variables: profilePostsVariables } = useQuery<
+    ProfilePostsQueryData,
+    ProfilePostsQueryVariables
+  >(
+    profilePostsQuery,
+    canReadCache ? { fetchPolicy: 'cache-only', variables: firstPageVariables(userId) } : skipToken,
+  )
+  const cachedUser = useQuery<{ user: PublicUser | null }, { id: string }>(
+    userQuery,
+    initialData && canReadCache
+      ? { fetchPolicy: 'cache-only', variables: { id: userId } }
+      : skipToken,
+  )
+  const bumpCachePresenceEpoch = useCallback(() => {
+    setCachePresenceEpoch((epoch) => epoch + 1)
+  }, [])
+
+  // A new baseline must not join an in-flight query from the previous mount.
+  const requestContext = hasInitialData ? { queryDeduplication: false } : undefined
+  const refreshProfilePosts = useEffectEvent(async () => {
+    const requestId = requestIdRef.current
+    if (requestId === null) return
+
+    const requestUserId = userId
+
+    try {
+      const response = await apolloClient.query<ProfilePostsQueryData, ProfilePostsQueryVariables>({
+        context: requestContext,
+        errorPolicy: 'all',
+        fetchPolicy: 'no-cache',
+        query: profilePostsQuery,
+        variables: firstPageVariables(requestUserId),
+      })
+
+      if (requestIdRef.current !== requestId) {
+        return
+      }
+
+      const nextConnection = response.data?.profilePosts
+
+      if (
+        !nextConnection ||
+        !areAllowedProfilePostsErrors(response.error ?? undefined, nextConnection)
+      ) {
+        throw new Error('Rejected profile posts response')
+      }
+
+      apolloClient.writeQuery({
+        data: {
+          profilePosts: nextConnection,
+        },
+        query: profilePostsQuery,
+        variables: firstPageVariables(requestUserId),
+      })
+
+      setProfilePostsRequestStatus({ status: 'ready', userId: requestUserId })
+    } catch {
+      if (requestIdRef.current !== requestId) {
+        return
+      }
+
+      if (initialData) return
+
+      const cached = apolloClient.readQuery<ProfilePostsQueryData, ProfilePostsQueryVariables>({
+        query: profilePostsQuery,
+        variables: firstPageVariables(requestUserId),
+      })
+
+      setProfilePostsRequestStatus({
+        status: isPostConnection(cached?.profilePosts) ? 'ready' : 'error',
+        userId: requestUserId,
+      })
+    }
   })
 
   useEffect(() => {
-    const requestId = requestIdRef.current + 1
+    if (!canReadCache) return
+
+    const requestId = Symbol('profile-request')
     requestIdRef.current = requestId
     loadingMoreRequestRef.current = null
 
-    void getUser(userId)
-      .then((user) => {
-        if (requestIdRef.current !== requestId) {
-          return
-        }
+    if (!hasInitialData) {
+      void getUser(userId)
+        .then((user) => {
+          if (requestIdRef.current !== requestId) {
+            return
+          }
 
-        if (!user) {
-          setProfileUserState({ status: 'not-found', userId })
-          return
-        }
+          if (!user) {
+            setProfileUserState({ status: 'not-found', userId })
+            return
+          }
 
-        setProfileUserState({ status: 'ready', user, userId })
-      })
-      .catch(() => {
-        if (requestIdRef.current === requestId) {
-          setProfileUserState({ status: 'error', userId })
-        }
-      })
+          setProfileUserState({ status: 'ready', user, userId })
+        })
+        .catch(() => {
+          if (requestIdRef.current === requestId) {
+            setProfileUserState({ status: 'error', userId })
+          }
+        })
+    }
+
+    const initialTimer = hasInitialData
+      ? undefined
+      : window.setTimeout(() => {
+          void refreshProfilePosts()
+        }, 0)
+    let polling = false
+    const pollTimer = window.setInterval(async () => {
+      if (polling) return
+      polling = true
+      try {
+        await refreshProfilePosts()
+      } finally {
+        polling = false
+      }
+    }, 60_000)
 
     return () => {
+      window.clearTimeout(initialTimer)
+      window.clearInterval(pollTimer)
       if (requestIdRef.current === requestId) {
-        requestIdRef.current += 1
+        requestIdRef.current = null
       }
     }
-  }, [retryVersion, userId])
+  }, [canReadCache, hasInitialData, retryVersion, userId])
 
-  const firstPageConnection =
-    profilePostsVariables.input.userId === userId ? profilePostsData?.profilePosts : undefined
-  const firstPagePosts = firstPageConnection?.edges.map(({ node }) => node) ?? []
+  useLayoutEffect(() => {
+    return () => {
+      requestIdRef.current = null
+    }
+  }, [])
+
+  const rawFirstPageConnection =
+    canReadCache && profilePostsVariables?.input?.userId === userId
+      ? profilePostsData?.profilePosts
+      : undefined
+  const firstPageConnection = isPostConnection(rawFirstPageConnection)
+    ? rawFirstPageConnection
+    : undefined
+  const renderedFirstPage = firstPageConnection ?? (!canReadCache ? initialData?.posts : undefined)
   const resetPaginationState =
     paginationState.userId === userId ? paginationState : createPaginationState(userId)
-  const currentPaginationState = firstPageConnection
-    ? reconcileFirstPage(resetPaginationState, firstPagePosts, firstPageConnection.pageInfo)
+  const liveFirstPagePosts = renderedFirstPage?.edges.map(({ node }) => node) ?? []
+  const currentPaginationState = renderedFirstPage
+    ? reconcileFirstPage(resetPaginationState, liveFirstPagePosts, renderedFirstPage.pageInfo)
     : resetPaginationState
+  let currentProfilePostsRequestStatus: ProfilePostsRequestStatus['status'] = 'loading'
+
+  if (profilePostsRequestStatus.userId === userId) {
+    currentProfilePostsRequestStatus = profilePostsRequestStatus.status
+  } else if (firstPageConnection) {
+    currentProfilePostsRequestStatus = 'ready'
+  }
 
   if (currentPaginationState !== paginationState) {
     setPaginationState(currentPaginationState)
@@ -196,39 +459,106 @@ export function ProfilePage({ userId }: ProfilePageProps) {
       ? paginationStatus
       : { error: false, isLoading: false, revision: currentPaginationState.revision, userId }
 
+  useLayoutEffect(() => {
+    paginationGuardRef.current = {
+      endCursor: paginationEndCursor ?? null,
+      revision: currentPaginationState.revision,
+      userId,
+    }
+  }, [currentPaginationState.revision, paginationEndCursor, userId])
+
   useEffect(() => {
     loadingMoreRequestRef.current = null
   }, [currentPaginationState.revision])
 
   const loadMore = async () => {
-    if (loadingMoreRequestRef.current || !paginationHasNextPage || !paginationEndCursor) {
+    const requestId = requestIdRef.current
+    if (
+      !canReadCache ||
+      requestId === null ||
+      loadingMoreRequestRef.current ||
+      !paginationHasNextPage ||
+      !paginationEndCursor
+    ) {
       return
     }
 
-    const requestId = requestIdRef.current
+    const requestUserId = userId
+    const requestAfter = paginationEndCursor
     const paginationRevision = currentPaginationState.revision
     const paginationRequest = Symbol('profile-pagination-request')
     loadingMoreRequestRef.current = paginationRequest
-    setPaginationStatus({ error: false, isLoading: true, revision: paginationRevision, userId })
+    setPaginationStatus({
+      error: false,
+      isLoading: true,
+      revision: paginationRevision,
+      userId: requestUserId,
+    })
+
+    const isCurrentPaginationRequest = (): boolean => {
+      const guard = paginationGuardRef.current
+
+      return (
+        requestIdRef.current === requestId &&
+        guard.userId === requestUserId &&
+        guard.revision === paginationRevision &&
+        guard.endCursor === requestAfter
+      )
+    }
 
     try {
-      const response = await fetchMore({
+      const response = await apolloClient.query<ProfilePostsQueryData, ProfilePostsQueryVariables>({
+        context: requestContext,
+        errorPolicy: 'all',
+        fetchPolicy: 'no-cache',
+        query: profilePostsQuery,
         variables: {
           input: {
-            after: paginationEndCursor,
+            after: requestAfter,
             first: PROFILE_POSTS_PAGE_SIZE,
-            userId,
+            userId: requestUserId,
           },
         },
       })
       const nextConnection = response.data?.profilePosts
+      const canUseNextConnection = areAllowedProfilePostsErrors(
+        response.error ?? undefined,
+        nextConnection,
+      )
 
-      if (requestIdRef.current !== requestId || !nextConnection) {
+      if (!isCurrentPaginationRequest()) {
         return
       }
 
+      if (!canUseNextConnection || !nextConnection) {
+        setPaginationStatus((currentStatus) =>
+          currentStatus.userId === requestUserId && currentStatus.revision === paginationRevision
+            ? { ...currentStatus, error: true, isLoading: false }
+            : currentStatus,
+        )
+        return
+      }
+
+      if (!isCurrentPaginationRequest()) {
+        return
+      }
+
+      apolloClient.writeQuery({
+        data: {
+          profilePosts: nextConnection,
+        },
+        query: profilePostsQuery,
+        variables: {
+          input: {
+            after: requestAfter,
+            first: PROFILE_POSTS_PAGE_SIZE,
+            userId: requestUserId,
+          },
+        },
+      })
+
       setPaginationState((currentState) => {
-        if (currentState.userId !== userId || currentState.revision !== paginationRevision) {
+        if (currentState.userId !== requestUserId || currentState.revision !== paginationRevision) {
           return currentState
         }
 
@@ -246,7 +576,7 @@ export function ProfilePage({ userId }: ProfilePageProps) {
     } catch {
       if (requestIdRef.current === requestId) {
         setPaginationStatus((currentStatus) =>
-          currentStatus.userId === userId && currentStatus.revision === paginationRevision
+          currentStatus.userId === requestUserId && currentStatus.revision === paginationRevision
             ? { ...currentStatus, error: true, isLoading: false }
             : currentStatus,
         )
@@ -258,7 +588,7 @@ export function ProfilePage({ userId }: ProfilePageProps) {
       ) {
         loadingMoreRequestRef.current = null
         setPaginationStatus((currentStatus) =>
-          currentStatus.userId === userId && currentStatus.revision === paginationRevision
+          currentStatus.userId === requestUserId && currentStatus.revision === paginationRevision
             ? { ...currentStatus, isLoading: false }
             : currentStatus,
         )
@@ -275,7 +605,8 @@ export function ProfilePage({ userId }: ProfilePageProps) {
 
     if (
       !sentinel ||
-      profileUserState.status !== 'ready' ||
+      !canReadCache ||
+      (!hasInitialData && profileUserState.status !== 'ready') ||
       !paginationHasNextPage ||
       currentPaginationStatus.error
     ) {
@@ -297,19 +628,30 @@ export function ProfilePage({ userId }: ProfilePageProps) {
       observer.disconnect()
     }
   }, [
+    canReadCache,
     currentPaginationState.revision,
     currentPaginationStatus.error,
+    hasInitialData,
     paginationHasNextPage,
     profileUserState.status,
   ])
 
-  const currentProfileUserState: ProfileUserState =
+  const clientUserState: ProfileUserState =
     profileUserState.userId === userId ? profileUserState : { status: 'loading', userId }
-  const hasUsablePostsData = Boolean(firstPageConnection)
+  const cacheUser =
+    canReadCache && cachedUser.dataState === 'complete' && cachedUser.data.user?.id === userId
+      ? cachedUser.data.user
+      : undefined
+  const currentProfileUserState: ProfileUserState = initialData
+    ? { status: 'ready', user: cacheUser ?? initialData.user, userId }
+    : clientUserState
+  const hasUsablePostsData = Boolean(renderedFirstPage) || resetPaginationState.hasFirstPageSnapshot
+  const hasBlockingProfilePostsError =
+    currentProfilePostsRequestStatus === 'error' && !hasUsablePostsData
 
   if (
     currentProfileUserState.status === 'loading' ||
-    (profilePostsLoading && !hasUsablePostsData)
+    (currentProfilePostsRequestStatus === 'loading' && !hasUsablePostsData)
   ) {
     return (
       <section aria-labelledby="profile-title" className={styles.root}>
@@ -346,7 +688,7 @@ export function ProfilePage({ userId }: ProfilePageProps) {
     )
   }
 
-  if (currentProfileUserState.status === 'error' || (profilePostsError && !hasUsablePostsData)) {
+  if (currentProfileUserState.status === 'error' || hasBlockingProfilePostsError) {
     return (
       <section aria-labelledby="profile-title" className={styles.root}>
         <h1 className={styles.visuallyHidden} id="profile-title">
@@ -357,6 +699,7 @@ export function ProfilePage({ userId }: ProfilePageProps) {
           isError
           onRetry={() => {
             setProfileUserState({ status: 'loading', userId })
+            setProfilePostsRequestStatus({ status: 'loading', userId })
             setPaginationStatus({
               error: false,
               isLoading: false,
@@ -364,7 +707,6 @@ export function ProfilePage({ userId }: ProfilePageProps) {
               userId,
             })
             setRetryVersion((version) => version + 1)
-            void refetchProfilePosts().catch(() => undefined)
           }}
         />
       </section>
@@ -385,62 +727,46 @@ export function ProfilePage({ userId }: ProfilePageProps) {
   }
 
   const isOwner = sessionStatus === 'authenticated' && sessionUser?.id === userId
-  const posts = mapPostEntitiesToPosts(mergePosts(firstPagePosts, currentPaginationState.history))
-  const username = currentProfileUserState.user.username.trim() || t.profile.title
-  const avatarUrl = currentProfileUserState.user.avatar?.url
-  const avatarLabel = `${username} ${t.profile.avatarSuffix}`
-  const hasDisplayName = Boolean(currentProfileUserState.user.displayName?.trim())
-  const bio = currentProfileUserState.user.bio?.trim()
-    ? currentProfileUserState.user.bio
-    : t.profile.noInformation
+  void cachePresenceEpoch
+  const watchedPostIds = Array.from(
+    new Set([
+      ...liveFirstPagePosts.map(({ id }) => id),
+      ...currentPaginationState.firstPageSnapshot.map(({ id }) => id),
+      ...currentPaginationState.history.map(({ id }) => id),
+    ]),
+  )
+  const firstPagePosts = renderedFirstPage
+    ? liveFirstPagePosts
+    : currentPaginationState.firstPageSnapshot
+  const posts = mapPostEntitiesToPosts(
+    mergePosts(firstPagePosts, currentPaginationState.history).filter(
+      (post) => !canReadCache || isCachedPostPresent(apolloClient, post.id),
+    ),
+  )
+  const { user } = currentProfileUserState
 
   return (
     <section aria-labelledby="profile-title" className={styles.root}>
-      <header className={styles.profileHeader}>
-        <div className={styles.avatar}>
-          {avatarUrl ? (
-            <Image
-              alt={avatarLabel}
-              className={styles.avatarImage}
-              fill
-              sizes="(max-width: 480px) 72px, (max-width: 720px) 96px, 192px"
-              src={avatarUrl}
-              unoptimized
-            />
-          ) : (
-            <PersonIcon
-              aria-label={avatarLabel}
-              className={styles.avatarIcon}
-              focusable="false"
-              role="img"
-            />
-          )}
-        </div>
-
-        <div className={styles.profileInfo}>
-          <div className={styles.identityRow}>
-            <div>
-              <h1 className={styles.username} id="profile-title">
-                {username}
-              </h1>
-              {hasDisplayName && (
-                <p className={styles.displayName}>{currentProfileUserState.user.displayName}</p>
-              )}
-            </div>
-
-            {isOwner && (
-              <Button asChild variant="outlined">
-                <Link href="/settings/profile">{t.profile.settings}</Link>
-              </Button>
-            )}
-          </div>
-
-          <div className={styles.about}>
-            <h2 className={styles.aboutTitle}>{t.profile.about}</h2>
-            <p className={styles.bio}>{bio}</p>
-          </div>
-        </div>
-      </header>
+      {watchedPostIds.map((postId) => (
+        <ProfilePostPresenceTicker
+          key={postId}
+          onPresenceChangeAction={bumpCachePresenceEpoch}
+          postId={postId}
+        />
+      ))}
+      <ProfileHeader
+        data={{
+          aboutMe: user.aboutMe,
+          avatarUrl: user.avatar?.url ?? null,
+          displayName: user.displayName,
+          followersCount: null,
+          followingCount: null,
+          publicationsCount: null,
+          username: user.username,
+        }}
+        isOwner={isOwner}
+        showCounters={Boolean(initialData)}
+      />
 
       <div className={styles.publications}>
         <h2 className={styles.publicationsTitle}>{t.profile.publications}</h2>
