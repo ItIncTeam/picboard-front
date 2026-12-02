@@ -10,11 +10,13 @@
 (D2.7 — FRONT-177, #191), Profile UI/grid, Me/session sync,
 Edit Profile save wiring и локальные Avatar draft/crop/delete-confirm UI.
 Country/City остаются disabled в settings; Avatar не подключён к production pipeline.
-Public Profile пока client-only: нет атомарного SSR, metadata и Apollo seed.
+Public Profile рендерит профиль и первую страницу постов на сервере, используя один запрос для
+страницы и metadata. После hydration профиль заполняет существующий Apollo cache и продолжает
+пагинацию и polling. Новый baseline сбрасывает историю страниц.
 
 В backend dev merged: Country/City #28, Avatar upload #27, updateProfile/новый Me #31,
 setProfilePhoto #32, deleteProfilePhoto #34 и nullable Post.author #35.
-Public User уже использует aboutMe вместо удалённого bio; frontend ещё запрашивает bio.
+Public User и frontend используют aboutMe вместо удалённого bio.
 Nullable author/fallback/partial responses закрыты в D2.8 (FRONT-180).
 Counters недоступны: временно показывать «—», без блокировки Profile SSR.
 Ordering/cursors profilePosts реализованы. Production rollout и frontend live-приёмка не подтверждены.
@@ -106,7 +108,7 @@ engagement controls. Наличие этих элементов в Figma не р
 ## Следующий шаг
 
 Женя подключает Country/City; Ксения сверяет validation/errors #31 и подключает Avatar с отдельной
-синхронизацией Me/User. Семён исправляет Public User selection и завершает SSR с counters «—».
+синхронизацией Me/User. У Семёна реализованы D1.3–D1.6. Остаётся интеграционная приёмка профиля.
 Никита выполняет отдельную задачу nullable author/fallback/partial responses и принимает готовый Post flow.
 Перечитывание Me перед Edit Profile submit остаётся OPEN UX decision.
 Файлы, зависимости и критерии небольших PR закреплены в основном плане задач.

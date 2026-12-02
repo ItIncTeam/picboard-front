@@ -13,18 +13,19 @@ export type ProfileHeaderData = {
   avatarUrl: string | null
   aboutMe: string | null
   displayName: string | null
-  followersCount: number
-  followingCount: number
-  publicationsCount: number
+  followersCount: number | null
+  followingCount: number | null
+  publicationsCount: number | null
   username: string
 }
 
 type ProfileHeaderProps = {
   data: ProfileHeaderData
   isOwner: boolean
+  showCounters?: boolean
 }
 
-export function ProfileHeader({ data, isOwner }: ProfileHeaderProps) {
+export function ProfileHeader({ data, isOwner, showCounters = true }: ProfileHeaderProps) {
   const { t } = useI18n()
   const username = data.username.trim() || t.profile.title
   const avatarLabel = `${username} ${t.profile.avatarSuffix}`
@@ -69,20 +70,22 @@ export function ProfileHeader({ data, isOwner }: ProfileHeaderProps) {
           )}
         </div>
 
-        <ul className={styles.counters}>
-          <li>
-            <strong>{data.publicationsCount}</strong>
-            <span>{t.profile.publications}</span>
-          </li>
-          <li>
-            <strong>{data.followersCount}</strong>
-            <span>{t.profile.followers}</span>
-          </li>
-          <li>
-            <strong>{data.followingCount}</strong>
-            <span>{t.profile.following}</span>
-          </li>
-        </ul>
+        {showCounters && (
+          <ul className={styles.counters}>
+            <li>
+              <strong>{data.publicationsCount ?? '—'}</strong>
+              <span>{t.profile.publications}</span>
+            </li>
+            <li>
+              <strong>{data.followersCount ?? '—'}</strong>
+              <span>{t.profile.followers}</span>
+            </li>
+            <li>
+              <strong>{data.followingCount ?? '—'}</strong>
+              <span>{t.profile.following}</span>
+            </li>
+          </ul>
+        )}
 
         <div className={styles.about}>
           <h2 className={styles.aboutTitle}>{t.profile.about}</h2>
