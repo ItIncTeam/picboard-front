@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type * as PostEntityModule from '@/entities/post'
+
 import { synchronizeCreatedPost } from './synchronizeCreatedPost'
 
 const synchronizationMocks = vi.hoisted(() => ({
@@ -9,7 +11,7 @@ const synchronizationMocks = vi.hoisted(() => ({
 }))
 
 vi.mock('@/entities/post', async () => {
-  const actual = await vi.importActual<typeof import('@/entities/post')>('@/entities/post')
+  const actual = await vi.importActual<typeof PostEntityModule>('@/entities/post')
 
   return {
     ...actual,
