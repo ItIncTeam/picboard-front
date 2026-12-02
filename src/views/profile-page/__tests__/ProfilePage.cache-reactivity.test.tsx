@@ -1,6 +1,6 @@
 import { ApolloClient, ApolloLink, InMemoryCache, Observable } from '@apollo/client/core'
 import { ApolloProvider } from '@apollo/client/react'
-import { act } from 'react'
+import { act, StrictMode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -11,7 +11,7 @@ import {
   type PostEntity,
   type ProfilePostsQueryData,
 } from '@/entities/post'
-import type { PublicUser } from '@/entities/user'
+import { userQuery, type PublicUser } from '@/entities/user'
 import { I18nProvider } from '@/shared/lib/i18n'
 
 import type { InitialProfileData } from '../api'
@@ -26,7 +26,8 @@ const sessionMocks = vi.hoisted(() => ({
   userId: null as string | null,
 }))
 
-vi.mock('@/entities/user', () => ({
+vi.mock('@/entities/user', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   getUser: apiMocks.getUser,
 }))
 
@@ -210,6 +211,57 @@ function renderProfile(client: ApolloClient, userId = 'profile-user'): RenderRes
   return { container, root }
 }
 
+function initialProfile(
+  userId: string,
+  baselineKey: string,
+  postId: string,
+  endCursor: string | null = null,
+): InitialProfileData {
+  return {
+    baselineKey,
+    user: { ...createUser({ id: userId, username: userId }), __typename: 'User', avatar: null },
+    posts: {
+      __typename: 'PostConnection',
+      edges: [
+        {
+          __typename: 'PostEdge',
+          cursor: `cursor-${postId}`,
+          node: {
+            __typename: 'PostEntity',
+            id: postId,
+            ownerId: userId,
+            author: null,
+            attachments: [],
+            createdAt: '2026-08-20T12:00:00.000Z',
+            updatedAt: '2026-08-20T12:00:00.000Z',
+            description: null,
+          },
+        },
+      ],
+      pageInfo: {
+        __typename: 'PageInfo',
+        startCursor: `cursor-${postId}`,
+        endCursor,
+        hasNextPage: endCursor !== null,
+      },
+    },
+  }
+}
+
+function renderBaseline(root: Root, client: ApolloClient, initialData: InitialProfileData) {
+  act(() => {
+    root.render(
+      <StrictMode>
+        <ApolloProvider client={client}>
+          <I18nProvider>
+            <ProfilePage initialData={initialData} userId={initialData.user.id} />
+          </I18nProvider>
+        </ApolloProvider>
+      </StrictMode>,
+    )
+  })
+}
+
 describe('ProfilePage cache reactivity', () => {
   const mountedRoots: RenderResult[] = []
 
@@ -233,81 +285,176 @@ describe('ProfilePage cache reactivity', () => {
       container.remove()
     })
     mountedRoots.length = 0
+    vi.restoreAllMocks()
     vi.unstubAllGlobals()
   })
 
-  it('renders server posts over a stale cache without an initial browser request', async () => {
-    const request = vi.fn(() => {
-      throw new Error('Unexpected browser request')
-    })
-    const client = new ApolloClient({ cache: new InMemoryCache(), link: new ApolloLink(request) })
-    const variables = { input: { first: 8, userId: 'profile-user' } }
-    client.writeQuery({
-      data: { profilePosts: createConnection([createCachedPost('stale-post')]) },
-      query: profilePostsQuery,
-      variables,
-    })
+  it.each(['empty', 'stale', 'partial'])(
+    'seeds the %s cache once in StrictMode and uses no initial browser request',
+    async (cacheState) => {
+      const request = vi.fn(() => {
+        throw new Error('Unexpected browser request')
+      })
+      const client = new ApolloClient({ cache: new InMemoryCache(), link: new ApolloLink(request) })
+      const variables = { input: { first: 8, userId: 'profile-user' } }
+      const userVariables = { id: 'profile-user' }
+      if (cacheState !== 'empty') {
+        const stale = initialProfile('profile-user', 'cached', 'stale-post')
+        client.writeQuery({
+          query: profilePostsQuery,
+          variables,
+          data: { profilePosts: stale.posts },
+        })
+        client.writeQuery({
+          query: userQuery,
+          variables: userVariables,
+          data: { user: { ...stale.user, username: 'stale-user' } },
+        })
+        if (cacheState === 'partial') {
+          client.cache.evict({ id: 'PostEntity:stale-post', fieldName: 'attachments' })
+          client.cache.evict({ id: 'User:profile-user', fieldName: 'username' })
+        }
+      }
+      const write = vi.spyOn(client.cache, 'writeQuery')
+      const initialData = initialProfile('profile-user', 'server-baseline', 'ssr-post')
+      const container = document.createElement('div')
+      const root = createRoot(container)
+      document.body.append(container)
+      mountedRoots.push({ container, root })
+      renderBaseline(root, client, initialData)
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      })
 
-    const initialData: InitialProfileData = {
-      baselineKey: 'server-baseline',
-      user: { ...createUser(), __typename: 'User', avatar: null },
-      posts: {
-        __typename: 'PostConnection',
-        edges: [
-          {
-            __typename: 'PostEdge',
-            cursor: 'server-cursor',
-            node: {
-              __typename: 'PostEntity',
-              id: 'ssr-post',
-              ownerId: 'profile-user',
-              author: null,
-              attachments: [],
-              createdAt: '2026-08-20T12:00:00.000Z',
-              updatedAt: '2026-08-20T12:00:00.000Z',
-              description: null,
+      expect(container.querySelector('a[href^="/posts/ssr-post?"]')).toBeTruthy()
+      expect(container.querySelector('a[href^="/posts/stale-post?"]')).toBeNull()
+      expect(container.querySelector('[data-testid="profile-header-skeleton"]')).toBeNull()
+      expect(container.querySelector('h1')?.textContent).toBe('profile-user')
+      expect(write).toHaveBeenCalledTimes(2)
+      expect(client.readQuery({ query: profilePostsQuery, variables })).toEqual({
+        profilePosts: initialData.posts,
+      })
+      expect(client.readQuery({ query: userQuery, variables: userVariables })).toEqual({
+        user: initialData.user,
+      })
+      expect(apiMocks.getUser).not.toHaveBeenCalled()
+      expect(request).not.toHaveBeenCalled()
+
+      renderBaseline(root, client, { ...initialData })
+      expect(write).toHaveBeenCalledTimes(2)
+
+      act(() => {
+        client.cache.evict({ id: 'PostEntity:ssr-post', fieldName: 'attachments' })
+        client.writeQuery({
+          query: userQuery,
+          variables: userVariables,
+          data: { user: { ...initialData.user, username: 'cache-update' } },
+        })
+      })
+      await waitFor(() => expect(container.querySelector('h1')?.textContent).toBe('cache-update'))
+      expect(container.querySelector('a[href^="/posts/ssr-post?"]')).toBeTruthy()
+
+      act(() => {
+        client.cache.evict({ id: 'PostEntity:ssr-post' })
+        client.cache.evict({ id: 'User:profile-user', fieldName: 'username' })
+      })
+      await waitFor(() => expect(container.querySelectorAll('article')).toHaveLength(0))
+      expect(container.querySelector('h1')?.textContent).toBe('profile-user')
+      expect(request).not.toHaveBeenCalled()
+    },
+  )
+
+  it('resets the cursor chain on a same-user refresh and ignores old poll and page replies', async () => {
+    const interval = vi.spyOn(window, 'setInterval')
+    const requests: Array<{
+      input: { userId: string; after?: string }
+      reply: (posts: PostConnection) => void
+    }> = []
+    const client = new ApolloClient({
+      cache: new InMemoryCache(),
+      link: new ApolloLink((operation) => {
+        return new Observable((observer) => {
+          requests.push({
+            input: operation.variables.input,
+            reply(posts) {
+              observer.next({ data: { profilePosts: posts } })
+              observer.complete()
             },
-          },
-        ],
-        pageInfo: {
-          __typename: 'PageInfo',
-          startCursor: 'server-cursor',
-          endCursor: 'server-cursor',
-          hasNextPage: false,
-        },
-      },
-    }
+          })
+        })
+      }),
+    })
     const container = document.createElement('div')
     const root = createRoot(container)
     document.body.append(container)
     mountedRoots.push({ container, root })
-    act(() => {
-      root.render(
-        <ApolloProvider client={client}>
-          <I18nProvider>
-            <ProfilePage initialData={initialData} userId="profile-user" />
-          </I18nProvider>
-        </ApolloProvider>,
+    const visiblePosts = () =>
+      Array.from(
+        container.querySelectorAll('article a'),
+        (link) => link.getAttribute('href')?.split('?')[0],
+      )
+    const poll = async () => {
+      const callback = interval.mock.calls.findLast(([, delay]) => delay === 60_000)?.[0]
+      if (typeof callback !== 'function') throw new Error('Expected the profile poll timer.')
+      await act(async () => {
+        callback()
+      })
+    }
+
+    renderBaseline(root, client, initialProfile('profile-a', 'original', 'old-first', 'old-start'))
+    await triggerIntersection()
+    await act(async () => {
+      requests[0].reply(
+        createConnection([createCachedPost('old-history')], {
+          endCursor: 'shared-cursor',
+          hasNextPage: true,
+        }),
       )
     })
+    await waitFor(() => expect(visiblePosts()).toEqual(['/posts/old-first', '/posts/old-history']))
+    await poll()
+    await triggerIntersection()
+    expect(requests.map(({ input }) => input)).toEqual([
+      { first: 8, userId: 'profile-a', after: 'old-start' },
+      { first: 8, userId: 'profile-a' },
+      { first: 8, userId: 'profile-a', after: 'shared-cursor' },
+    ])
+
+    const refreshed = initialProfile('profile-a', 'refreshed', 'new-first', 'shared-cursor')
+    const oldObserver = observerRecords.findLast(({ active }) => active)
+    renderBaseline(root, client, refreshed)
+    expect(visiblePosts()).toEqual(['/posts/new-first'])
+    expect(oldObserver?.active).toBe(false)
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0))
+      oldObserver?.callback(
+        [{ isIntersecting: true } as IntersectionObserverEntry],
+        {} as IntersectionObserver,
+      )
     })
-
-    expect(container.querySelector('a[href^="/posts/ssr-post?"]')).toBeTruthy()
-    expect(container.querySelector('a[href^="/posts/stale-post?"]')).toBeNull()
-    expect(container.querySelector('[data-testid="profile-header-skeleton"]')).toBeNull()
-    expect(apiMocks.getUser).not.toHaveBeenCalled()
-    expect(request).not.toHaveBeenCalled()
-
-    act(() => {
-      client.writeQuery({
-        data: { profilePosts: { ...initialData.posts, edges: [] } },
-        query: profilePostsQuery,
-        variables,
-      })
+    expect(requests).toHaveLength(3)
+    await poll()
+    await triggerIntersection()
+    expect(requests.slice(3).map(({ input }) => input)).toEqual([
+      { first: 8, userId: 'profile-a' },
+      { first: 8, userId: 'profile-a', after: 'shared-cursor' },
+    ])
+    await act(async () => {
+      requests[4].reply(createConnection([createCachedPost('new-history')]))
     })
-    await waitFor(() => expect(container.querySelectorAll('article')).toHaveLength(0))
+    await waitFor(() => expect(visiblePosts()).toEqual(['/posts/new-first', '/posts/new-history']))
+    await act(async () => {
+      requests[3].reply(refreshed.posts)
+      requests[1].reply(createConnection([createCachedPost('stale-poll')]))
+      requests[2].reply(createConnection([createCachedPost('stale-page')]))
+    })
+    expect(visiblePosts()).toEqual(['/posts/new-first', '/posts/new-history'])
+    expect(client.cache.extract()).not.toHaveProperty('PostEntity:stale-poll')
+    expect(client.cache.extract()).not.toHaveProperty('PostEntity:stale-page')
+
+    renderBaseline(root, client, initialProfile('profile-b', 'refreshed', 'other-profile'))
+    expect(visiblePosts()).toEqual(['/posts/other-profile'])
+    expect(container.querySelector('h1')?.textContent).toBe('profile-b')
+    expect(requests).toHaveLength(5)
   })
 
   it('removes a deleted history post immediately without remount or polling', async () => {

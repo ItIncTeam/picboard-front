@@ -11,7 +11,8 @@
 Edit Profile save wiring и локальные Avatar draft/crop/delete-confirm UI.
 Country/City остаются disabled в settings; Avatar не подключён к production pipeline.
 Public Profile рендерит профиль и первую страницу постов на сервере, используя один запрос для
-страницы и metadata. Apollo seed и сброс пагинации по новому baseline остаются в D1.5–D1.6.
+страницы и metadata. После hydration профиль заполняет существующий Apollo cache и продолжает
+пагинацию и polling. Новый baseline сбрасывает историю страниц.
 
 В backend dev merged: Country/City #28, Avatar upload #27, updateProfile/новый Me #31,
 setProfilePhoto #32, deleteProfilePhoto #34 и nullable Post.author #35.
@@ -107,7 +108,7 @@ engagement controls. Наличие этих элементов в Figma не р
 ## Следующий шаг
 
 Женя подключает Country/City; Ксения сверяет validation/errors #31 и подключает Avatar с отдельной
-синхронизацией Me/User. Семён продолжает D1.5–D1.6 после SSR с counters «—».
+синхронизацией Me/User. У Семёна реализованы D1.3–D1.6. Остаётся интеграционная приёмка профиля.
 Никита выполняет отдельную задачу nullable author/fallback/partial responses и принимает готовый Post flow.
 Перечитывание Me перед Edit Profile submit остаётся OPEN UX decision.
 Файлы, зависимости и критерии небольших PR закреплены в основном плане задач.

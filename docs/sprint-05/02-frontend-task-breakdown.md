@@ -30,8 +30,8 @@ Backend #31/#32/#34 merged 11 ноября, #35 — 12 ноября. Production 
 | D1.2   | DONE        | `ProfilePage.tsx` → `PostGrid` с canonical href и returnTo; #172/#184.                                                                                                            |
 | D1.3   | DONE        | #199/#200: aboutMe, анонимный no-store loader и InitialProfileData с User и первой страницей постов.                                                                              |
 | D1.4   | DONE        | Серверный маршрут и metadata используют общий loader. ProfilePage сразу рендерит профиль и посты с counters «—». Подтверждённое отсутствие пользователя обрабатывает notFound().  |
-| D1.5   | NOT STARTED | Начальное отображение использует SSR props. Route-local Apollo seed и переключение на кэш по baseline ещё не реализованы.                                                         |
-| D1.6   | PARTIAL     | `ProfilePage.tsx`: fetchMore, history, pollInterval 60000, защита request/revision; нет сброса по SSR baseline. Backend ordering уже реализован, см. контракт.                    |
+| D1.5   | DONE        | `ProfilePage.tsx` записывает валидные SSR props в Apollo и читает их из кэша после seed текущего baseline, без начального browser-запроса.                                        |
+| D1.6   | DONE        | Пагинация и polling продолжаются после seed. Новый baseline сбрасывает историю и запрещает старым ответам менять UI или Apollo cache.                                             |
 | D1.7   | DONE        | #194: currentUserApi и session CurrentUser/Me. Новый Me уже в backend dev (#31); production session flow не принят.                                                               |
 | D1.8   | DONE        | #195: updateProfile no-cache и guarded synchronizer в session-management. Live сохранение не подтверждено.                                                                        |
 | D2.1   | DONE        | #169: публичный `/posts/[postId]`, без protected boundary.                                                                                                                        |
@@ -74,7 +74,7 @@ P0 — сначала, P1 — после указанных зависимост
 | Разработчик | Следующий небольшой PR                                                                        | Файлы (исключительное владение)                                                                                                                                                    | Критерии готовности                                                                                                                                                                                                                                                                                                                            |
 | ----------- | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Семён       | P0: Public User aboutMe; затем D1.3 loader                                                    | `entities/user/api/usersApi.ts`, `views/profile-page/api/*`                                                                                                                        | Исправить selection/тип/чтение bio → aboutMe под backend dev; согласовать production rollout. Один anonymous no-store POST: User+posts, counters не запрашивать, UI «—», baselineKey; errors по решению 30.                                                                                                                                    |
-| Семён       | P1: D1.5 Apollo seed, затем D1.6 continuation                                                 | `views/profile-page/*`, `app/(app-shell)/(profile)/profile/[userId]/*`                                                                                                             | Seed без browser initial fetch, baseline reset и локальные polling/fetchMore errors. D1.4 и D2.8 реализованы.                                                                                                                                                                                                                                  |
+| Семён       | Интеграционная приёмка Public Profile                                                         | `views/profile-page/*`, `app/(app-shell)/(profile)/profile/[userId]/*`                                                                                                             | D1.3–D1.6 реализованы. Проверить SSR, Apollo continuation и пагинацию на целевом стенде.                                                                                                                                                                                                                                                       |
 | Никита      | P0: D2.8 nullable author/fallback/partial responses; затем приёмка D2.1–D2.7                  | `views/post-details-page/*`, `widgets/post-details-modal/*`, `entities/post/*`, существующие PublicPostCard/PublicPostsGrid                                                        | Типы, validator, UI/metadata и feed/profilePosts: author null допустим; author-related errors.path проверяются до cache/display. Не скрывать все errors через errorPolicy: all. Direct/modal/cache/edit/delete не переписывать.                                                                                                                |
 | Ксения      | P0: точечная validation/errors сверка #31; P1: D3.8 export/upload, set/replace, delete и sync | `features/edit-profile/model/editProfileErrors*`, `editProfileValues*`, `features/edit-profile-avatar/*`, `entities/user/api/currentUserApi.ts` и `current-user.ts`                | DATE_IN_FUTURE, календарные даты, минимум одна буква в имени, Country not found, пустой aboutMe → null; dirtyFields сохранить. Upload AVATAR по Save, READY до set. После set/delete перечитать Me с guarded sync; публичный User обновить отдельно. Не повторять D1.7/D1.8/D3.7. Изменение UI validation согласовать с Женей последовательно. |
 | Женя        | P0: D3.3 lookup API/async UI, затем wiring settings                                           | `entities/user/api/locationApi.ts` (предлагаемый), `features/edit-profile/ui/*`, `features/edit-profile/model/types.ts`, `features/edit-profile/index.ts`, `views/settings-page/*` | Backend #28/#31 merged: countries cache, cities debounce около 250 ms, loading/error/retry, reset City, защита от старых ответов, selected prefill вне поиска. Пара ID/null только при изменении локации. Avatar компоновать после готового API Ксении.                                                                                        |
@@ -210,8 +210,7 @@ payload, nullable author, user null, id/\_\_typename, отсутствие count
 
 **Статус:** IMPLEMENTED. Страница и metadata используют общий `React.cache()` loader.
 SSR и первый hydration render используют `InitialProfileData`. Начальные browser-запросы
-пропускаются, действующие polling и пагинация сохраняются. Apollo seed относится к D1.5,
-сброс по новому baseline — к D1.6. Добавлены тесты с моками для SSR, metadata, 404 и ошибок.
+пропускаются. Добавлены тесты с моками для SSR, metadata, 404 и ошибок.
 
 **Цель:** перевести `/profile/[userId]` на атомарный публичный SSR.
 
@@ -232,6 +231,10 @@ SSR и первый hydration render используют `InitialProfileData`. 
 
 ### D1.5. Apollo continuation профиля
 
+**Статус:** IMPLEMENTED. `ProfilePage` записывает User и первую страницу постов в существующий
+Apollo cache через `writeQuery` в одном effect. `seededBaselineKey` открывает чтение через
+`cache-only`; до этого UI использует server props. Повторный effect того же baseline не перезаписывает кэш.
+
 **Цель:** продолжить работу профиля после hydration без второго начального запроса.
 
 **Объём:** локальное заполнение Apollo Client через `useApolloClient()`, `writeQuery` в
@@ -243,13 +246,17 @@ SSR и первый hydration render используют `InitialProfileData`. 
 **Зависит от backend:** Контракт User/posts есть в dev; зависит от D1.3 и D2.8, counters не блокируют.
 
 **Готово:** первое клиентское отображение совпадает с SSR; старый cache не читается до заполнения
-для текущего baseline; `cache-first` не создаёт запрос из браузера; неполный cache не заменяет
+для текущего baseline; `cache-only` не создаёт запрос из браузера; неполный cache не заменяет
 серверные данные.
 
 **Основные проверки:** hydration, StrictMode, повторный effect, новый userId, `router.refresh()`,
 неполный cache и отсутствие запроса из браузера.
 
 ### D1.6. Pagination и polling после SSR
+
+**Статус:** IMPLEMENTED. Смена `userId + baselineKey` перемонтирует локальное состояние.
+Polling и loadMore продолжают использовать текущие cursor/revision guards и валидировать
+ответы до записи в кэш. Запросы нового baseline не присоединяются к незавершённым старым запросам.
 
 **Цель:** сохранить текущую cursor pagination и polling поверх первой страницы из SSR.
 
@@ -258,8 +265,8 @@ SSR и первый hydration render используют `InitialProfileData`. 
 
 **Оценка:** 2 дня.
 **Сложность:** Сложная.
-**Зависит от backend:** Ordering/cursors реализованы в dev; продолжать после D1.3–D1.5,
-затем принять polling/fetchMore на целевом стенде. Counters не блокируют.
+**Зависит от backend:** Ordering/cursors реализованы в dev. Приёмка polling/loadMore
+на целевом стенде остаётся открытой. Counters не блокируют.
 
 **Готово:** polling обновляет первую страницу и сохраняет историю; изменившаяся цепочка cursor
 сбрасывает локальную версию; ошибки polling и `fetchMore` остаются локальными.

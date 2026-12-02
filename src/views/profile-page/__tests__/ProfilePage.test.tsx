@@ -41,11 +41,13 @@ const sessionMocks = vi.hoisted(() => ({
   userId: null as string | null,
 }))
 
-vi.mock('@/entities/user', () => ({
+vi.mock('@/entities/user', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   getUser: apiMocks.getUser,
 }))
 
 vi.mock('@apollo/client/react', () => ({
+  skipToken: Symbol('skipToken'),
   ApolloProvider: ({ children }: { children: React.ReactNode }) => children,
   useApolloClient: () =>
     apiMocks.client ?? {
