@@ -2,10 +2,11 @@
 
 import Image from 'next/image'
 import Link from 'next/link'
+import { gql } from '@apollo/client'
 import type { ApolloClient } from '@apollo/client/core'
 import { CombinedGraphQLErrors } from '@apollo/client/errors'
-import { useApolloClient, useQuery } from '@apollo/client/react'
-import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import { useApolloClient, useFragment, useQuery } from '@apollo/client/react'
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 
 import {
   isConsistentProfilePostsAuthorError,
@@ -28,6 +29,47 @@ import { Button } from '@/shared/ui/button'
 import { RoutePlaceholder } from '@/views/route-placeholder'
 
 import styles from './profile-page.module.css'
+
+const profilePostPresenceFragment = gql`
+  fragment ProfilePostCachePresence on PostEntity {
+    id
+  }
+`
+
+type ProfilePostPresenceTickerProps = {
+  onPresenceChangeAction: () => void
+  postId: string
+}
+
+function ProfilePostPresenceTicker({
+  onPresenceChangeAction,
+  postId,
+}: ProfilePostPresenceTickerProps) {
+  const { complete } = useFragment({
+    fragment: profilePostPresenceFragment,
+    from: {
+      __typename: 'PostEntity',
+      id: postId,
+    },
+  })
+  const previousCompleteRef = useRef<boolean | null>(null)
+
+  useEffect(() => {
+    if (previousCompleteRef.current === null) {
+      previousCompleteRef.current = complete
+      return
+    }
+
+    if (previousCompleteRef.current === complete) {
+      return
+    }
+
+    previousCompleteRef.current = complete
+    onPresenceChangeAction()
+  }, [complete, onPresenceChangeAction])
+
+  return null
+}
 
 type ProfilePageProps = {
   userId: string
@@ -205,7 +247,13 @@ export function ProfilePage({ userId }: ProfilePageProps) {
     })
   const requestIdRef = useRef(0)
   const loadingMoreRequestRef = useRef<symbol | null>(null)
+  const paginationGuardRef = useRef({
+    endCursor: null as string | null,
+    revision: 0,
+    userId,
+  })
   const sentinelRef = useRef<HTMLDivElement>(null)
+  const [cachePresenceEpoch, setCachePresenceEpoch] = useState(0)
   const { data: profilePostsData, variables: profilePostsVariables } = useQuery<
     ProfilePostsQueryData,
     ProfilePostsQueryVariables
@@ -215,6 +263,9 @@ export function ProfilePage({ userId }: ProfilePageProps) {
       input: { first: PROFILE_POSTS_PAGE_SIZE, userId },
     },
   })
+  const bumpCachePresenceEpoch = useCallback(() => {
+    setCachePresenceEpoch((epoch) => epoch + 1)
+  }, [])
 
   const refreshProfilePosts = useEffectEvent(async () => {
     const requestId = requestIdRef.current
@@ -344,6 +395,14 @@ export function ProfilePage({ userId }: ProfilePageProps) {
       ? paginationStatus
       : { error: false, isLoading: false, revision: currentPaginationState.revision, userId }
 
+  useLayoutEffect(() => {
+    paginationGuardRef.current = {
+      endCursor: paginationEndCursor ?? null,
+      revision: currentPaginationState.revision,
+      userId,
+    }
+  }, [currentPaginationState.revision, paginationEndCursor, userId])
+
   useEffect(() => {
     loadingMoreRequestRef.current = null
   }, [currentPaginationState.revision])
@@ -366,6 +425,17 @@ export function ProfilePage({ userId }: ProfilePageProps) {
       userId: requestUserId,
     })
 
+    const isCurrentPaginationRequest = (): boolean => {
+      const guard = paginationGuardRef.current
+
+      return (
+        requestIdRef.current === requestId &&
+        guard.userId === requestUserId &&
+        guard.revision === paginationRevision &&
+        guard.endCursor === requestAfter
+      )
+    }
+
     try {
       const response = await apolloClient.query<ProfilePostsQueryData, ProfilePostsQueryVariables>({
         errorPolicy: 'all',
@@ -385,7 +455,7 @@ export function ProfilePage({ userId }: ProfilePageProps) {
         nextConnection,
       )
 
-      if (requestIdRef.current !== requestId) {
+      if (!isCurrentPaginationRequest()) {
         return
       }
 
@@ -395,6 +465,10 @@ export function ProfilePage({ userId }: ProfilePageProps) {
             ? { ...currentStatus, error: true, isLoading: false }
             : currentStatus,
         )
+        return
+      }
+
+      if (!isCurrentPaginationRequest()) {
         return
       }
 
@@ -573,6 +647,14 @@ export function ProfilePage({ userId }: ProfilePageProps) {
   }
 
   const isOwner = sessionStatus === 'authenticated' && sessionUser?.id === userId
+  void cachePresenceEpoch
+  const watchedPostIds = Array.from(
+    new Set([
+      ...liveFirstPagePosts.map(({ id }) => id),
+      ...currentPaginationState.firstPageSnapshot.map(({ id }) => id),
+      ...currentPaginationState.history.map(({ id }) => id),
+    ]),
+  )
   const visibleFirstPagePosts = (
     canUseFirstPageConnection ? liveFirstPagePosts : currentPaginationState.firstPageSnapshot
   ).filter((post) => isCachedPostPresent(apolloClient, post.id))
@@ -590,6 +672,13 @@ export function ProfilePage({ userId }: ProfilePageProps) {
 
   return (
     <section aria-labelledby="profile-title" className={styles.root}>
+      {watchedPostIds.map((postId) => (
+        <ProfilePostPresenceTicker
+          key={postId}
+          onPresenceChangeAction={bumpCachePresenceEpoch}
+          postId={postId}
+        />
+      ))}
       <header className={styles.profileHeader}>
         <div className={styles.avatar}>
           {avatarUrl ? (

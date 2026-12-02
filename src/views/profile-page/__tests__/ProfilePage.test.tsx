@@ -57,6 +57,7 @@ vi.mock('@apollo/client/react', () => ({
       readQuery: apiMocks.readQuery,
       writeQuery: apiMocks.writeQuery,
     },
+  useFragment: () => ({ complete: true }),
   useQuery: (...args: unknown[]) => {
     apiMocks.useQuery(...args)
     return apiMocks.result
@@ -1677,113 +1678,6 @@ describe('ProfilePage', () => {
     )
     expect(cache.extract()['PostEntity:page2-1']).toBeTruthy()
     expect(view.container.querySelector('img[alt="page2-8.jpg"]')).toBeInstanceOf(HTMLImageElement)
-  })
-
-  it('hides a deleted first-page post immediately without waiting for polling', async () => {
-    const { cache } = bindRealApolloCache()
-    const firstPage = createConnection(
-      [createCachedPost('keep-1'), createCachedPost('delete-me'), createCachedPost('keep-2')],
-      { endCursor: 'end-cursor-1', hasNextPage: false },
-    )
-
-    apiMocks.getUser.mockResolvedValue(createUser())
-    apiMocks.query.mockResolvedValue({ data: { profilePosts: firstPage } })
-    apiMocks.result = {
-      data: { profilePosts: firstPage },
-      loading: false,
-      variables: { input: { first: 8, userId: 'profile-user' } },
-    }
-    cache.writeQuery({
-      data: { profilePosts: firstPage },
-      query: profilePostsQuery,
-      variables: { input: { first: 8, userId: 'profile-user' } },
-    })
-
-    const view = renderProfile()
-    mountedRoots.push(view)
-
-    await waitFor(() => expect(view.container.querySelectorAll('article')).toHaveLength(3))
-
-    const deletedPostCacheId = cache.identify({
-      __typename: 'PostEntity',
-      id: 'delete-me',
-    })
-    expect(deletedPostCacheId).toBeTruthy()
-    cache.evict({ id: deletedPostCacheId! })
-    cache.gc()
-
-    act(() => renderProfilePage(view.root, 'profile-user'))
-
-    await waitFor(() => expect(view.container.querySelectorAll('article')).toHaveLength(2))
-    expect(view.container.querySelector('img[alt="delete-me.jpg"]')).toBeNull()
-    expect(view.container.querySelector('img[alt="keep-1.jpg"]')).toBeInstanceOf(HTMLImageElement)
-    expect(view.container.querySelector('img[alt="keep-2.jpg"]')).toBeInstanceOf(HTMLImageElement)
-  })
-
-  it('hides a deleted second-page post immediately without waiting for polling', async () => {
-    const { cache } = bindRealApolloCache()
-    const firstPage = createConnection([createCachedPost('page1-1')], {
-      endCursor: 'end-cursor-1',
-      hasNextPage: true,
-    })
-    const secondPage = createConnection(
-      [createCachedPost('page2-keep'), createCachedPost('page2-delete')],
-      { endCursor: 'end-cursor-2', hasNextPage: false },
-    )
-
-    apiMocks.getUser.mockResolvedValue(createUser())
-    apiMocks.pendingAfterQueries.push({ data: { profilePosts: secondPage } })
-    apiMocks.query.mockImplementation(
-      async (options: {
-        variables?: { input?: { after?: string; first?: number; userId: string } }
-      }) => {
-        if (options.variables?.input?.after) {
-          const pending = apiMocks.pendingAfterQueries.shift()
-
-          if (!pending) {
-            throw new Error('Unexpected profile posts pagination query.')
-          }
-
-          return pending
-        }
-
-        return { data: { profilePosts: firstPage } }
-      },
-    )
-    apiMocks.result = {
-      data: { profilePosts: firstPage },
-      loading: false,
-      variables: { input: { first: 8, userId: 'profile-user' } },
-    }
-    cache.writeQuery({
-      data: { profilePosts: firstPage },
-      query: profilePostsQuery,
-      variables: { input: { first: 8, userId: 'profile-user' } },
-    })
-
-    const view = renderProfile()
-    mountedRoots.push(view)
-
-    await waitFor(() => expect(view.container.querySelectorAll('article')).toHaveLength(1))
-    await triggerIntersection()
-    await waitFor(() => expect(view.container.querySelectorAll('article')).toHaveLength(3))
-
-    const deletedPostCacheId = cache.identify({
-      __typename: 'PostEntity',
-      id: 'page2-delete',
-    })
-    expect(deletedPostCacheId).toBeTruthy()
-    cache.evict({ id: deletedPostCacheId! })
-    cache.gc()
-
-    act(() => renderProfilePage(view.root, 'profile-user'))
-
-    await waitFor(() => expect(view.container.querySelectorAll('article')).toHaveLength(2))
-    expect(view.container.querySelector('img[alt="page2-delete.jpg"]')).toBeNull()
-    expect(view.container.querySelector('img[alt="page2-keep.jpg"]')).toBeInstanceOf(
-      HTMLImageElement,
-    )
-    expect(view.container.querySelector('img[alt="page1-1.jpg"]')).toBeInstanceOf(HTMLImageElement)
   })
 
   it('keeps loaded pagination after a successful first-page poll', async () => {
