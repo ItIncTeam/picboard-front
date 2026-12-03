@@ -8,6 +8,8 @@ export type SessionState = {
 }
 
 export type SessionContextValue = SessionState & {
+  sessionId: number
+  createSessionGuard: () => () => boolean
   authenticateWithCurrentToken: () => Promise<void>
   createCurrentUserSynchronizer: () => (user: CurrentUser) => boolean
   isAuthenticated: boolean

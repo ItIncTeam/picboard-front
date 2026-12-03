@@ -24,6 +24,45 @@ const api = vi.hoisted(() => ({
   refreshToken: vi.fn(),
   logout: vi.fn(),
   request: vi.fn(),
+  exportAvatarCrop: vi.fn(),
+  uploadAvatar: vi.fn(),
+}))
+vi.mock('@/features/edit-profile-avatar/model/exportAvatarCrop', () => ({
+  exportAvatarCrop: api.exportAvatarCrop,
+  AvatarExportError: class extends Error {},
+}))
+vi.mock('@/features/edit-profile-avatar/model/uploadAvatar', () => ({
+  uploadAvatar: api.uploadAvatar,
+}))
+vi.mock('@/features/edit-profile-avatar/ui/AvatarCropper', () => ({
+  AvatarCropper: ({
+    candidate,
+    disabled,
+    onSave,
+  }: {
+    candidate: { id: number; file: File }
+    disabled: boolean
+    onSave: (
+      id: number,
+      selection: { source: File; left: number; top: number; width: number; height: number },
+    ) => void
+  }) => (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={() =>
+        onSave(candidate.id, {
+          source: candidate.file,
+          left: 0,
+          top: 0,
+          width: 100,
+          height: 100,
+        })
+      }
+    >
+      Save crop
+    </button>
+  ),
 }))
 vi.mock('@/features/auth/session-management/api', () => ({
   getMe: api.getMe,
@@ -32,6 +71,10 @@ vi.mock('@/features/auth/session-management/api', () => ({
 }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: vi.fn() }) }))
 vi.mock('@/widgets/doc-modal', () => ({ DocModal: () => <div role="dialog">Privacy Policy</div> }))
+vi.mock('@/shared/ui/modal', () => ({
+  Modal: ({ children, open }: { children: React.ReactNode; open: boolean }) =>
+    open ? <div role="dialog">{children}</div> : null,
+}))
 vi.mock('@/shared/api', async () => {
   const { ApolloClient, ApolloLink, InMemoryCache, Observable } =
     await import('@apollo/client/core')
@@ -157,6 +200,189 @@ describe('Edit Profile settings integration', () => {
     })
   }
 
+  async function click(label: string): Promise<void> {
+    const button = Array.from(container.querySelectorAll('button')).find(
+      (item) => item.textContent === label,
+    )
+    expect(button).toBeDefined()
+    await act(async () => button!.click())
+  }
+
+  async function selectAvatar(): Promise<void> {
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]')!
+    const file = new File(['avatar'], 'avatar.jpg', { type: 'image/jpeg' })
+    Object.defineProperty(input, 'files', { configurable: true, value: [file] })
+    api.exportAvatarCrop.mockResolvedValue(file)
+    api.uploadAvatar.mockResolvedValue('file-1')
+    await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })))
+  }
+
+  const withAvatar = {
+    ...user,
+    avatar: { id: 'file-1', url: 'https://cdn.example/avatar.jpg' },
+    profilePictureFileId: 'file-1',
+  }
+
+  it('saves a crop and retries only synchronization while preserving form values and errors', async () => {
+    await render()
+    await changeInput(username(), 'draft_name')
+    api.request.mockResolvedValueOnce({
+      errors: [{ message: 'Taken', extensions: { code: 'USERNAME_TAKEN' } }],
+    })
+    await submit()
+    await waitFor(() => expect(container.textContent).toContain('This username is already taken.'))
+    const form = container.querySelector('form')
+    api.request
+      .mockResolvedValueOnce({ data: { setProfilePhoto: withAvatar } })
+      .mockRejectedValueOnce(new Error('Offline'))
+    await selectAvatar()
+    await click('Save crop')
+    await waitFor(() => expect(container.textContent).toContain('The photo change was saved'))
+    expect(username()).toHaveValue('draft_name')
+    expect(container.textContent).toContain('This username is already taken.')
+    expect(container.querySelector('form')).toBe(form)
+    expect(container.querySelector('input[type="file"]')).toBeDisabled()
+    expect(api.exportAvatarCrop).toHaveBeenCalledOnce()
+    expect(api.uploadAvatar).toHaveBeenCalledOnce()
+
+    // A profile update invalidates the first synchronizer without changing the login session.
+    await act(async () => {
+      expect(session.createCurrentUserSynchronizer()({ ...user, aboutMe: 'Refreshed' })).toBe(true)
+    })
+    api.request.mockResolvedValueOnce({ data: { me: withAvatar } })
+    await click('Retry synchronization')
+    await waitFor(() => expect(session.user?.avatar).toEqual(withAvatar.avatar))
+    expect(container.querySelector('form')).toBe(form)
+    expect(username()).toHaveValue('draft_name')
+    expect(container.textContent).toContain('This username is already taken.')
+    expect(container.querySelector('img')).toHaveAttribute('src', withAvatar.avatar.url)
+    expect(api.uploadAvatar).toHaveBeenCalledOnce()
+    expect(api.request.mock.calls.map(([operation]) => operation.operationName)).toEqual([
+      'UpdateProfile',
+      'SetProfilePhoto',
+      'Me',
+      'Me',
+    ])
+  })
+
+  it('keeps the crop after a save error and blocks duplicate saves', async () => {
+    await render()
+    await selectAvatar()
+    api.exportAvatarCrop.mockRejectedValueOnce(new Error('Canvas failed'))
+    await click('Save crop')
+    await waitFor(() =>
+      expect(container.textContent).toContain('Could not save the profile photo.'),
+    )
+    expect(api.uploadAvatar).not.toHaveBeenCalled()
+    const pending = Promise.withResolvers<string>()
+    api.uploadAvatar.mockReturnValueOnce(pending.promise)
+    api.request.mockResolvedValueOnce({ data: { setProfilePhoto: withAvatar } })
+    api.request.mockResolvedValueOnce({ data: { me: withAvatar } })
+    await click('Save crop')
+    expect(
+      Array.from(container.querySelectorAll('button')).find(
+        (button) => button.textContent === 'Save crop',
+      ),
+    ).toBeDisabled()
+    await click('Save crop')
+    expect(api.uploadAvatar).toHaveBeenCalledOnce()
+    await act(async () => pending.resolve('file-1'))
+    await waitFor(() => expect(session.user?.avatar).toEqual(withAvatar.avatar))
+    expect(container.textContent).not.toContain('Could not save the profile photo.')
+  })
+
+  it('retries deletion synchronization without repeating the mutation or losing the form draft', async () => {
+    await render(withAvatar)
+    await changeInput(username(), 'draft_name')
+    api.request
+      .mockResolvedValueOnce({ data: { deleteProfilePhoto: true } })
+      .mockRejectedValueOnce(new Error('Offline'))
+      .mockResolvedValueOnce({ data: { user: { ...user, __typename: 'User' } } })
+    await click('Delete photo')
+    await click('Yes')
+    await waitFor(() => expect(container.textContent).toContain('The photo change was saved'))
+    api.request
+      .mockResolvedValueOnce({ data: { me: user } })
+      .mockResolvedValueOnce({ data: { user: { ...user, __typename: 'User' } } })
+    await click('Retry synchronization')
+    await waitFor(() => expect(container.textContent).not.toContain('The photo change was saved'))
+    expect(username()).toHaveValue('draft_name')
+    expect(
+      api.request.mock.calls.filter(
+        ([operation]) => operation.operationName === 'DeleteProfilePhoto',
+      ),
+    ).toHaveLength(1)
+    expect(api.uploadAvatar).not.toHaveBeenCalled()
+  })
+
+  it('discards pending synchronization on a new login to the same account', async () => {
+    await render()
+    await selectAvatar()
+    api.request
+      .mockResolvedValueOnce({ data: { setProfilePhoto: withAvatar } })
+      .mockRejectedValueOnce(new Error('Offline'))
+    await click('Save crop')
+    await waitFor(() => expect(container.textContent).toContain('The photo change was saved'))
+    await act(async () => {
+      setAccessToken('new-token')
+      api.getMe.mockResolvedValueOnce(user)
+      await session.authenticateWithCurrentToken()
+    })
+    expect(container.textContent).not.toContain('The photo change was saved')
+    expect(container.querySelector('input[type="file"]')).toBeEnabled()
+  })
+
+  it('does not apply a late avatar Me response to a new login', async () => {
+    await render()
+    await selectAvatar()
+    const pending = Promise.withResolvers<ApolloLink.Result>()
+    api.request
+      .mockResolvedValueOnce({ data: { setProfilePhoto: withAvatar } })
+      .mockReturnValueOnce(pending.promise)
+    await click('Save crop')
+    await waitFor(() => expect(api.request).toHaveBeenCalledTimes(2))
+    await act(async () => {
+      setAccessToken('new-token')
+      api.getMe.mockResolvedValueOnce(user)
+      await session.authenticateWithCurrentToken()
+    })
+    const snapshot = apolloClient.cache.extract()
+    await act(async () => pending.resolve({ data: { me: withAvatar } }))
+    expect(session.user?.avatar).toBeNull()
+    expect(apolloClient.cache.extract()).toEqual(snapshot)
+    expect(container.textContent).not.toContain('The photo change was saved')
+  })
+
+  it.each(['logout', 'same-user-login', 'user-switch'])(
+    'stops avatar attach after %s during upload',
+    async (transition) => {
+      await render()
+      await selectAvatar()
+      const pending = Promise.withResolvers<string>()
+      api.uploadAvatar.mockReturnValueOnce(pending.promise)
+      await click('Save crop')
+      const isSessionCurrent = api.uploadAvatar.mock.calls[0][1].isSessionCurrent
+      await act(async () => {
+        if (transition === 'logout') {
+          api.logout.mockResolvedValueOnce('Logged out')
+          await session.logout()
+        } else {
+          setAccessToken('new-token')
+          api.getMe.mockResolvedValueOnce(
+            transition === 'user-switch' ? { ...user, id: 'other-owner' } : user,
+          )
+          await session.authenticateWithCurrentToken()
+        }
+      })
+      expect(isSessionCurrent()).toBe(false)
+      const snapshot = apolloClient.cache.extract()
+      await act(async () => pending.resolve('file-1'))
+      expect(api.request).not.toHaveBeenCalled()
+      expect(apolloClient.cache.extract()).toEqual(snapshot)
+      expect(container.querySelector('input[type="file"]')?.hasAttribute('disabled')).not.toBe(true)
+    },
+  )
+
   it('prefills real profile/location values and synchronizes the saved response without extra Me requests', async () => {
     await render()
     expect(username()).toHaveValue('username')
@@ -207,7 +433,7 @@ describe('Edit Profile settings integration', () => {
         form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
       })
       expect(api.request).toHaveBeenCalledTimes(1)
-      container.querySelectorAll('input').forEach((input) => expect(input).toBeDisabled())
+      container.querySelectorAll('form input').forEach((input) => expect(input).toBeDisabled())
       expect(container.querySelector('textarea')).toBeDisabled()
       expect(container.querySelector('button[type="submit"]')).toHaveAttribute('aria-busy', 'true')
     } finally {

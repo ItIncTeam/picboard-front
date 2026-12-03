@@ -5,7 +5,7 @@ import { type ChangeEvent, useRef, useState } from 'react'
 import { useI18n } from '@/shared/lib/i18n'
 import { Button } from '@/shared/ui/button'
 
-import { ACCEPTED_AVATAR_MIME_TYPES } from '../model/avatarDraft'
+import { ACCEPTED_AVATAR_MIME_TYPES, type AvatarCropSelection } from '../model/avatarDraft'
 import { useAvatarDraft } from '../model/useAvatarDraft'
 import { AvatarCropper } from './AvatarCropper'
 import { AvatarDeleteConfirm } from './AvatarDeleteConfirm'
@@ -16,19 +16,30 @@ export type OnDeleteAvatar = () => Promise<void>
 type AvatarDraftPickerProps = {
   initialSavedAvatarUrl: string | null
   onDeleteAvatar: OnDeleteAvatar
+  onSaveAvatar?: (selection: AvatarCropSelection) => Promise<void>
+  onRetrySync?: () => Promise<void>
+  syncPending?: boolean
 }
 
 export function AvatarDraftPicker({
   initialSavedAvatarUrl,
   onDeleteAvatar,
+  onSaveAvatar,
+  onRetrySync,
+  syncPending = false,
 }: AvatarDraftPickerProps) {
   const { t } = useI18n()
   const fileInputRef = useRef<HTMLInputElement>(null)
   const isDeletingRef = useRef(false)
+  const isSavingRef = useRef(false)
+  const [isSaving, setIsSaving] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false)
   const [isDeleting, setIsDeleting] = useState(false)
-  const [savedAvatarUrl, setSavedAvatarUrl] = useState(initialSavedAvatarUrl)
+  const [deletedAvatarUrl, setDeletedAvatarUrl] = useState<string | null>(null)
+  const savedAvatarUrl = initialSavedAvatarUrl === deletedAvatarUrl ? null : initialSavedAvatarUrl
+  const disabled = isDeleting || isSaving || syncPending
   const {
     cancelCandidate,
     cancelDraft,
@@ -41,13 +52,14 @@ export function AvatarDraftPicker({
   } = useAvatarDraft()
 
   const handleFileChange = (event: ChangeEvent<HTMLInputElement>): void => {
-    if (isDeleting) {
+    if (disabled || isSavingRef.current || isDeletingRef.current) {
       return
     }
 
     const [file] = Array.from(event.currentTarget.files ?? [])
 
     if (file) {
+      setSaveError(null)
       selectFile(file)
     }
 
@@ -64,7 +76,7 @@ export function AvatarDraftPicker({
   }
 
   const openDeleteConfirm = (): void => {
-    if (!savedAvatarUrl || isDeletingRef.current) {
+    if (!savedAvatarUrl || disabled || isDeletingRef.current || isSavingRef.current) {
       return
     }
 
@@ -73,7 +85,7 @@ export function AvatarDraftPicker({
   }
 
   const confirmDelete = async (): Promise<void> => {
-    if (isDeletingRef.current || !savedAvatarUrl) {
+    if (isDeletingRef.current || isSavingRef.current || syncPending || !savedAvatarUrl) {
       return
     }
 
@@ -91,10 +103,46 @@ export function AvatarDraftPicker({
       return
     }
 
-    setSavedAvatarUrl(null)
+    setDeletedAvatarUrl(savedAvatarUrl)
     isDeletingRef.current = false
     setIsDeleting(false)
     setIsDeleteModalOpen(false)
+  }
+
+  const saveCrop = async (candidateId: number, selection: AvatarCropSelection): Promise<void> => {
+    if (disabled || isSavingRef.current || isDeletingRef.current || candidate?.id !== candidateId)
+      return
+    if (!onSaveAvatar) {
+      confirmCandidate(candidateId, selection)
+      return
+    }
+
+    isSavingRef.current = true
+    setIsSaving(true)
+    setSaveError(null)
+    try {
+      await onSaveAvatar(selection)
+      cancelCandidate(candidateId)
+      cancelDraft()
+      setDeletedAvatarUrl(null)
+    } catch {
+      setSaveError(t.profile.avatar.saveFailed)
+    } finally {
+      isSavingRef.current = false
+      setIsSaving(false)
+    }
+  }
+
+  const retrySync = async (): Promise<void> => {
+    if (!onRetrySync || isSavingRef.current || isDeletingRef.current) return
+    isSavingRef.current = true
+    setIsSaving(true)
+    try {
+      await onRetrySync()
+    } finally {
+      isSavingRef.current = false
+      setIsSaving(false)
+    }
   }
 
   const errorMessage = error ? t.profile.avatar[error] : null
@@ -104,11 +152,11 @@ export function AvatarDraftPicker({
     avatarContent = (
       <AvatarCropper
         candidate={candidate}
-        disabled={isDeleting}
+        disabled={disabled}
         key={candidate.id}
         onCancel={cancelCandidate}
         onError={rejectCandidate}
-        onSave={confirmCandidate}
+        onSave={(id, selection) => void saveCrop(id, selection)}
       />
     )
   } else if (draft) {
@@ -132,7 +180,7 @@ export function AvatarDraftPicker({
         accept={ACCEPTED_AVATAR_MIME_TYPES.join(',')}
         aria-label={t.profile.avatar.selectPhoto}
         className={styles.fileInput}
-        disabled={isDeleting}
+        disabled={disabled}
         onChange={handleFileChange}
         tabIndex={-1}
         type="file"
@@ -143,7 +191,7 @@ export function AvatarDraftPicker({
       {!candidate ? (
         <div className={styles.actions}>
           <Button
-            disabled={isDeleting}
+            disabled={disabled}
             onClick={() => fileInputRef.current?.click()}
             type="button"
             variant="outlined"
@@ -151,13 +199,13 @@ export function AvatarDraftPicker({
             {draft || savedAvatarUrl ? t.profile.avatar.replacePhoto : t.profile.avatar.selectPhoto}
           </Button>
           {draft ? (
-            <Button disabled={isDeleting} onClick={cancelDraft} type="button" variant="textButton">
+            <Button disabled={disabled} onClick={cancelDraft} type="button" variant="textButton">
               {t.profile.avatar.cancel}
             </Button>
           ) : null}
           {savedAvatarUrl ? (
             <Button
-              disabled={isDeleting}
+              disabled={disabled}
               onClick={openDeleteConfirm}
               type="button"
               variant="textButton"
@@ -169,6 +217,15 @@ export function AvatarDraftPicker({
       ) : null}
 
       {errorMessage ? <p role="alert">{errorMessage}</p> : null}
+      {saveError ? <p role="alert">{saveError}</p> : null}
+      {syncPending ? (
+        <div>
+          <p role="alert">{t.profile.avatar.syncPending}</p>
+          <Button disabled={isSaving} onClick={() => void retrySync()} type="button">
+            {t.profile.avatar.retrySync}
+          </Button>
+        </div>
+      ) : null}
 
       <AvatarDeleteConfirm
         errorMessage={deleteError}

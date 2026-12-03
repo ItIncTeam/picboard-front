@@ -45,6 +45,33 @@ const publicUser = {
 }
 
 describe('profile avatar synchronization', () => {
+  it('does not attach a ready file when the session changed during upload', async () => {
+    uploadMocks.uploadAvatar.mockResolvedValueOnce('file-1')
+    await expect(
+      uploadAndSetProfileAvatar(new File(['avatar'], 'avatar.jpg'), () => true, {
+        isSessionCurrent: () => false,
+      }),
+    ).rejects.toThrow('The session changed')
+    expect(apiMocks.setProfilePhoto).not.toHaveBeenCalled()
+    expect(entityMocks.getMe).not.toHaveBeenCalled()
+  })
+
+  it('does not read or write another session after a successful mutation', async () => {
+    let active = true
+    apiMocks.deleteProfilePhoto.mockImplementationOnce(async () => {
+      active = false
+    })
+    await expect(
+      deleteAndSynchronizeProfileAvatar(
+        'user-1',
+        () => true,
+        () => active,
+      ),
+    ).resolves.toMatchObject({ status: 'sync-pending' })
+    expect(entityMocks.getMe).not.toHaveBeenCalled()
+    expect(entityMocks.getUser).not.toHaveBeenCalled()
+    expect(entityMocks.writePublicUserCache).not.toHaveBeenCalled()
+  })
   afterEach(() => {
     entityMocks.getMe.mockReset()
     entityMocks.getUser.mockReset()
