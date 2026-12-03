@@ -164,6 +164,14 @@ without extra requests. Replacing the session snapshot invalidates older callbac
 The snapshot includes its completed request ID, so callbacks created during pending logout or
 session restore are also rejected. Existing auth-error refresh/invalidation policy is unchanged.
 
+Avatar settings also capture `createSessionGuard()` before export/upload or delete. This guard
+checks the session request ID and token version between asynchronous stages, including before
+complete/retry/set requests. It remains valid across profile-only updates, unlike a synchronizer
+bound to a specific user snapshot. A sync retry captures a fresh synchronizer only while the
+original session guard remains valid. `sessionId` identifies the committed session request;
+settings key the Avatar subtree by user ID and sessionId to discard drafts and pending operations
+on a new login/restore, while ordinary Avatar synchronization leaves the profile form mounted.
+
 ## Auth Error Refresh And Invalidation
 
 Apollo `errorLink` handles:

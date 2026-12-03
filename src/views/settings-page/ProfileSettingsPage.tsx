@@ -9,8 +9,10 @@ import {
   type EditProfileFormProps,
 } from '@/features/edit-profile'
 
+import { ProfileSettingsAvatar } from './ProfileSettingsAvatar'
+
 export function ProfileSettingsPage() {
-  const { status, user, createCurrentUserSynchronizer } = useSession()
+  const { status, user, sessionId, createCurrentUserSynchronizer } = useSession()
   if (status !== 'authenticated' || !user) return null
 
   const saveProfile: EditProfileFormProps['onSubmitAction'] = async (values, dirtyFields) => {
@@ -26,13 +28,16 @@ export function ProfileSettingsPage() {
   const cityOptions = user.cityId && cityName ? [{ value: user.cityId, label: cityName }] : []
 
   return (
-    <EditProfileForm
-      key={user.id}
-      initialValues={getEditProfileValues(user)}
-      onSubmitAction={saveProfile}
-      countryOptions={countryOptions}
-      cityOptionsByCountryValue={user.countryId ? { [user.countryId]: cityOptions } : {}}
-      locationDisabled
-    />
+    <>
+      <ProfileSettingsAvatar key={`${user.id}:${sessionId}`} />
+      <EditProfileForm
+        key={user.id}
+        initialValues={getEditProfileValues(user)}
+        onSubmitAction={saveProfile}
+        countryOptions={countryOptions}
+        cityOptionsByCountryValue={user.countryId ? { [user.countryId]: cityOptions } : {}}
+        locationDisabled
+      />
+    </>
   )
 }
