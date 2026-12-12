@@ -35,7 +35,10 @@ const initialSessionState: SessionState = {
 export const SessionContext = createContext<SessionContextValue | null>(null)
 
 export function SessionProvider({ children }: SessionProviderProps) {
-  const [session, setSession] = useState<SessionState>(initialSessionState)
+  const [session, setSession] = useState<SessionState & { sessionId: number }>({
+    ...initialSessionState,
+    sessionId: 0,
+  })
   const sessionSnapshotRef = useRef({ state: initialSessionState, requestId: 0 })
   const didBootstrapRef = useRef(false)
   const isMountedRef = useRef(false)
@@ -44,7 +47,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
 
   const commitSession = useCallback((nextSession: SessionState) => {
     sessionSnapshotRef.current = { state: nextSession, requestId: sessionRequestIdRef.current }
-    setSession(nextSession)
+    setSession({ ...nextSession, sessionId: sessionRequestIdRef.current })
   }, [])
 
   const setAnonymousSession = useCallback(() => {
@@ -134,6 +137,19 @@ export function SessionProvider({ children }: SessionProviderProps) {
     return refreshPromiseRef.current
   }, [commitSession, isCurrentRequest, setAnonymousSession])
 
+  const createSessionGuard = useCallback((): (() => boolean) => {
+    const snapshot = sessionSnapshotRef.current
+    const tokenVersion = getTokenVersion()
+
+    return () =>
+      isMountedRef.current &&
+      snapshot.state.status === 'authenticated' &&
+      sessionSnapshotRef.current.state.status === 'authenticated' &&
+      sessionRequestIdRef.current === snapshot.requestId &&
+      getTokenVersion() === tokenVersion &&
+      !!getAccessToken()
+  }, [])
+
   const createCurrentUserSynchronizer = useCallback((): ((user: CurrentUser) => boolean) => {
     const snapshot = sessionSnapshotRef.current
 
@@ -201,6 +217,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
   const value = useMemo<SessionContextValue>(
     () => ({
       ...session,
+      createSessionGuard,
       authenticateWithCurrentToken,
       createCurrentUserSynchronizer,
       isAuthenticated: session.status === 'authenticated',
@@ -212,6 +229,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
     [
       authenticateWithCurrentToken,
       createCurrentUserSynchronizer,
+      createSessionGuard,
       logout,
       refreshSession,
       session,

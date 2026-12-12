@@ -13,6 +13,8 @@ export type EditProfileFormValues = {
 export type EditProfileDirtyFields = Partial<Record<keyof EditProfileFormValues, boolean>>
 
 export type EditProfileFormProps = {
+  onSaveStart?: () => (() => void) | null
+  saveDisabled?: boolean
   locationDisabled?: boolean
   initialValues: EditProfileFormValues
   countryOptions: SelectOption[]

@@ -28,6 +28,40 @@ function mockInitiated() {
 }
 
 describe('uploadAvatar', () => {
+  it('does not complete an upload under a different session after PUT', async () => {
+    mockInitiated()
+    let active = true
+    const fetcher = vi.fn(async () => {
+      active = false
+      return new Response(null, { status: 200 })
+    })
+    await expect(
+      uploadAvatar(createFile(), {
+        clientUploadId: 'upload-1',
+        fetcher,
+        isSessionCurrent: () => active,
+      }),
+    ).rejects.toThrow('The session changed')
+    expect(apiMocks.completeAvatarUpload).not.toHaveBeenCalled()
+    expect(apiMocks.retryAvatarUpload).not.toHaveBeenCalled()
+  })
+
+  it('does not retry a URL under a different session after a failed PUT', async () => {
+    mockInitiated()
+    let active = true
+    const fetcher = vi.fn(async () => {
+      active = false
+      return new Response(null, { status: 403 })
+    })
+    await expect(
+      uploadAvatar(createFile(), {
+        clientUploadId: 'upload-1',
+        fetcher,
+        isSessionCurrent: () => active,
+      }),
+    ).rejects.toThrow('The session changed')
+    expect(apiMocks.retryAvatarUpload).not.toHaveBeenCalled()
+  })
   afterEach(() => {
     apiMocks.completeAvatarUpload.mockReset()
     apiMocks.initiateAvatarUpload.mockReset()

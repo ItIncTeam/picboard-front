@@ -6,8 +6,10 @@ import {
   type RetryAvatarUploadPayload,
 } from '../api/avatarUploadApi'
 import { MAX_AVATAR_FILE_SIZE_BYTES } from './avatarDraft'
+import { assertAvatarSession } from './assertAvatarSession'
 
 type UploadAvatarOptions = {
+  isSessionCurrent?: () => boolean
   clientUploadId?: string
   fetcher?: typeof fetch
   now?: () => number
@@ -32,6 +34,7 @@ export async function uploadAvatar(file: File, options: UploadAvatarOptions = {}
   }
 
   const clientUploadId = options.clientUploadId ?? crypto.randomUUID()
+  assertAvatarSession(options.isSessionCurrent)
   const initiated = await initiateAvatarUpload([
     {
       clientUploadId,
@@ -50,15 +53,16 @@ export async function uploadAvatar(file: File, options: UploadAvatarOptions = {}
   let runtime: UploadRuntime = { ...initial, attempt: 1 }
 
   while (true) {
+    assertAvatarSession(options.isSessionCurrent)
     if (isExpired(runtime.expiresAt, options.now)) {
-      runtime = await getFreshUploadRuntime(runtime)
+      runtime = await getFreshUploadRuntime(runtime, options.isSessionCurrent)
       continue
     }
 
     const result = await putAvatar(file, runtime, options)
 
     if (result === 'fresh-url') {
-      runtime = await getFreshUploadRuntime(runtime)
+      runtime = await getFreshUploadRuntime(runtime, options.isSessionCurrent)
       continue
     }
 
@@ -66,6 +70,7 @@ export async function uploadAvatar(file: File, options: UploadAvatarOptions = {}
       throw new Error('Avatar storage upload failed. Please try again.')
     }
 
+    assertAvatarSession(options.isSessionCurrent)
     const completed = await completeAvatarUpload([{ fileId: runtime.fileId }])
     const payload = completed.find((item) => item.fileId === runtime.fileId)
 
@@ -81,7 +86,7 @@ export async function uploadAvatar(file: File, options: UploadAvatarOptions = {}
       throw new Error(payload.failedReason ?? `Avatar upload returned ${payload.status}.`)
     }
 
-    runtime = await getFreshUploadRuntime(runtime)
+    runtime = await getFreshUploadRuntime(runtime, options.isSessionCurrent)
   }
 }
 
@@ -106,6 +111,7 @@ async function putAvatar(
   const wait = options.wait ?? waitForDelay
 
   for (let attempt = 0; attempt <= sameUrlRetryDelays.length; attempt += 1) {
+    assertAvatarSession(options.isSessionCurrent)
     if (isExpired(runtime.expiresAt, options.now)) {
       return 'fresh-url'
     }
@@ -144,7 +150,11 @@ async function putAvatar(
   return 'failed'
 }
 
-async function getFreshUploadRuntime(current: UploadRuntime): Promise<UploadRuntime> {
+async function getFreshUploadRuntime(
+  current: UploadRuntime,
+  isSessionCurrent?: () => boolean,
+): Promise<UploadRuntime> {
+  assertAvatarSession(isSessionCurrent)
   if (current.attempt >= maxServerUploadAttempt) {
     throw new Error('Avatar upload retry limit reached.')
   }

@@ -1,13 +1,8 @@
-import {
-  getMe,
-  getUser,
-  type CurrentUser,
-  type PublicUser,
-  writePublicUserCache,
-} from '@/entities/user'
+import { getMe, getUser, type CurrentUser, writePublicUserCache } from '@/entities/user'
 
 import { deleteProfilePhoto, setProfilePhoto, type ProfilePhotoUser } from '../api/avatarUploadApi'
 import { uploadAvatar } from './uploadAvatar'
+import { assertAvatarSession } from './assertAvatarSession'
 
 export type CurrentUserSynchronizer = (user: CurrentUser) => boolean
 
@@ -27,35 +22,50 @@ export async function uploadAndSetProfileAvatar(
   uploadOptions?: UploadProfileAvatarOptions,
 ): Promise<AvatarSyncResult> {
   const fileId = await uploadAvatar(file, uploadOptions)
+  assertAvatarSession(uploadOptions?.isSessionCurrent)
   const publicUser = await setProfilePhoto(fileId)
 
   return synchronizeProfileAvatar(
     { kind: 'set', publicUser, userId: publicUser.id },
     synchronizeCurrentUser,
+    uploadOptions?.isSessionCurrent,
+    publicUser,
   )
 }
 
 export async function deleteAndSynchronizeProfileAvatar(
   userId: string,
   synchronizeCurrentUser: CurrentUserSynchronizer,
+  isSessionCurrent?: () => boolean,
 ): Promise<AvatarSyncResult> {
+  assertAvatarSession(isSessionCurrent)
   await deleteProfilePhoto()
 
-  return synchronizeProfileAvatar({ kind: 'delete', userId }, synchronizeCurrentUser)
+  return synchronizeProfileAvatar(
+    { kind: 'delete', userId },
+    synchronizeCurrentUser,
+    isSessionCurrent,
+  )
 }
 
 export async function synchronizeProfileAvatar(
   operation: AvatarSyncOperation,
   synchronizeCurrentUser: CurrentUserSynchronizer,
+  isSessionCurrent?: () => boolean,
+  initialPublicUser?: ProfilePhotoUser,
 ): Promise<AvatarSyncResult> {
   try {
+    assertAvatarSession(isSessionCurrent)
     const [currentUser, publicUser] = await Promise.all([
       getMe('no-cache'),
-      getPublicUserForSynchronization(operation),
+      initialPublicUser
+        ? Promise.resolve(initialPublicUser)
+        : getUser(operation.userId, 'no-cache'),
     ])
 
     if (
       !publicUser ||
+      (isSessionCurrent && !isSessionCurrent()) ||
       currentUser.id !== operation.userId ||
       !synchronizeCurrentUser(currentUser)
     ) {
@@ -68,14 +78,4 @@ export async function synchronizeProfileAvatar(
   } catch {
     return { operation, status: 'sync-pending' }
   }
-}
-
-function getPublicUserForSynchronization(
-  operation: AvatarSyncOperation,
-): Promise<PublicUser | null> {
-  if (operation.kind === 'set') {
-    return Promise.resolve(operation.publicUser)
-  }
-
-  return getUser(operation.userId, 'no-cache')
 }
