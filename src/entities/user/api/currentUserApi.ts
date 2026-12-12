@@ -78,10 +78,9 @@ type MeResponse = {
   me: CurrentUser | null
 }
 
-export const getMe = async (
-  fetchPolicy: 'network-only' | 'no-cache' = 'network-only',
-): Promise<CurrentUser> => {
+export const getMe = async (fetchPolicy: 'no-cache' = 'no-cache'): Promise<CurrentUser> => {
   const response = await apolloClient.query<MeResponse>({
+    context: { queryDeduplication: false },
     fetchPolicy,
     query: meQuery,
   })

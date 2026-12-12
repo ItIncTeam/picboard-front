@@ -114,6 +114,13 @@ anonymous
 The session flow also has a stale request guard: older bootstrap results cannot overwrite newer
 session transitions, such as a user signing in while bootstrap is still in flight.
 
+## Me Request Isolation
+
+`getMe` disables Apollo query deduplication for Me and reads with `no-cache`. A sign-in sends
+its own request even while a previous session's Me is pending. The session provider writes Me
+to the cache after checking its request ID, the token generation, and whether it is still mounted.
+Avatar synchronization uses the same read and applies its own session guard before writing Me.
+
 ## Sign In Session Sync
 
 Sign-in does not call `refreshToken`.
