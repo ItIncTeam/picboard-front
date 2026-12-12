@@ -57,28 +57,38 @@ export function SessionProvider({ children }: SessionProviderProps) {
     })
   }, [commitSession])
 
+  const isCurrentRequest = useCallback(
+    (requestId: number, tokenVersion: number) =>
+      isMountedRef.current &&
+      sessionRequestIdRef.current === requestId &&
+      getTokenVersion() === tokenVersion,
+    [],
+  )
+
   const authenticateWithCurrentToken = useCallback(async () => {
     const requestId = ++sessionRequestIdRef.current
+    const tokenVersion = getTokenVersion()
 
     try {
       const user = await getMe()
 
-      if (!isMountedRef.current || sessionRequestIdRef.current !== requestId) {
+      if (!isCurrentRequest(requestId, tokenVersion)) {
         return
       }
 
+      writeCurrentUserCache(user)
       commitSession({
         status: 'authenticated',
         user,
       })
     } catch (error) {
-      if (isMountedRef.current && sessionRequestIdRef.current === requestId) {
+      if (isCurrentRequest(requestId, tokenVersion)) {
         setAnonymousSession()
       }
 
       throw error
     }
-  }, [commitSession, setAnonymousSession])
+  }, [commitSession, isCurrentRequest, setAnonymousSession])
 
   const refreshSession = useCallback(() => {
     if (refreshPromiseRef.current) {
@@ -86,29 +96,32 @@ export function SessionProvider({ children }: SessionProviderProps) {
     }
 
     const requestId = ++sessionRequestIdRef.current
+    let tokenVersion = getTokenVersion()
 
     refreshPromiseRef.current = (async () => {
       try {
         const { accessToken } = await refreshToken()
 
-        if (!isMountedRef.current || sessionRequestIdRef.current !== requestId) {
+        if (!isCurrentRequest(requestId, tokenVersion)) {
           return
         }
 
         setAccessToken(accessToken)
+        tokenVersion = getTokenVersion()
 
         const user = await getMe()
 
-        if (!isMountedRef.current || sessionRequestIdRef.current !== requestId) {
+        if (!isCurrentRequest(requestId, tokenVersion)) {
           return
         }
 
+        writeCurrentUserCache(user)
         commitSession({
           status: 'authenticated',
           user,
         })
       } catch {
-        if (!isMountedRef.current || sessionRequestIdRef.current !== requestId) {
+        if (!isCurrentRequest(requestId, tokenVersion)) {
           return
         }
 
@@ -119,7 +132,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
     })()
 
     return refreshPromiseRef.current
-  }, [commitSession, setAnonymousSession])
+  }, [commitSession, isCurrentRequest, setAnonymousSession])
 
   const createCurrentUserSynchronizer = useCallback((): ((user: CurrentUser) => boolean) => {
     const snapshot = sessionSnapshotRef.current

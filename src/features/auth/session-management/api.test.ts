@@ -77,7 +77,8 @@ describe('auth session GraphQL helpers', () => {
     expect(document).toBe(
       'query Me { me { id email username isConfirmed firstName lastName displayName dateOfBirth aboutMe profilePictureFileId avatar { id url } countryId cityId country { id code name nameRu } city { id name nameRu } } }',
     )
-    expect(request.fetchPolicy).toBe('network-only')
+    expect(request.fetchPolicy).toBe('no-cache')
+    expect(request.context.queryDeduplication).toBe(false)
   })
 
   it.each([

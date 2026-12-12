@@ -4,7 +4,7 @@ import { act, useEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { meQuery, updateProfile, writeCurrentUserCache } from '@/entities/user/current-user'
+import { getMe, meQuery, updateProfile } from '@/entities/user/current-user'
 import { apolloClient } from '@/shared/api'
 
 import { LogoutButton } from '@/features/auth/logout-button'
@@ -218,9 +218,10 @@ describe('SessionProvider auth flow', () => {
     clearAccessToken()
   })
 
-  it('authenticates when refreshToken and me both succeed during bootstrap', async () => {
+  it('authenticates and caches Me after successful bootstrap and session refresh', async () => {
     apiMocks.refreshToken.mockResolvedValueOnce({ accessToken: 'access-token' })
-    apiMocks.getMe.mockResolvedValueOnce(user)
+    apiMocks.getMe.mockImplementation(getMe)
+    apiMocks.profileRequest.mockResolvedValueOnce({ data: { me: user } })
 
     const view = renderSessionProvider()
 
@@ -237,6 +238,24 @@ describe('SessionProvider auth flow', () => {
     expect(apiMocks.refreshToken.mock.invocationCallOrder[0]).toBeLessThan(
       apiMocks.getMe.mock.invocationCallOrder[0],
     )
+    expect(apolloClient.readQuery({ query: meQuery })).toEqual({ me: user })
+
+    const refreshedUser = { ...user, username: 'refreshed_username' }
+    apiMocks.refreshToken.mockResolvedValueOnce({ accessToken: 'refreshed-token' })
+    apiMocks.profileRequest.mockResolvedValueOnce({ data: { me: refreshedUser } })
+    const session = view.getLatestSession()!
+    await act(async () => {
+      const refresh = session.refreshSession()
+      expect(session.refreshSession()).toBe(refresh)
+      await refresh
+    })
+
+    expect(apiMocks.refreshToken).toHaveBeenCalledTimes(2)
+    expect(
+      apiMocks.profileRequest.mock.calls.map(([op]) => op.getContext().headers.authorization),
+    ).toEqual(['Bearer access-token', 'Bearer refreshed-token'])
+    expect(view.getLatestSession()?.user).toEqual(refreshedUser)
+    expect(apolloClient.readQuery({ query: meQuery })).toEqual({ me: refreshedUser })
   })
 
   it('moves to anonymous when refreshToken fails during bootstrap', async () => {
@@ -318,7 +337,8 @@ describe('SessionProvider auth flow', () => {
       expect(view.getLatestSession()?.status).toBe('anonymous')
     })
 
-    apiMocks.getMe.mockResolvedValueOnce(user)
+    apiMocks.getMe.mockImplementation(getMe)
+    apiMocks.profileRequest.mockResolvedValueOnce({ data: { me: user } })
     setAccessToken('sign-in-token')
 
     await act(async () => {
@@ -327,9 +347,14 @@ describe('SessionProvider auth flow', () => {
 
     expect(apiMocks.refreshToken).toHaveBeenCalledTimes(1)
     expect(apiMocks.getMe).toHaveBeenCalledTimes(1)
+    expect(apiMocks.profileRequest).toHaveBeenCalledTimes(1)
+    expect(apiMocks.profileRequest.mock.calls[0][0].getContext().headers.authorization).toBe(
+      'Bearer sign-in-token',
+    )
     expect(getAccessToken()).toBe('sign-in-token')
     expect(view.getLatestSession()?.user).toEqual(user)
     expect(view.getLatestSession()?.status).toBe('authenticated')
+    expect(apolloClient.readQuery({ query: meQuery })).toEqual({ me: user })
   })
 
   it('discards a stale bootstrap result after sign-in', async () => {
@@ -419,9 +444,88 @@ describe('SessionProvider auth flow', () => {
     const view = renderSessionProvider()
     mountedRoots.push(view)
     await waitFor(() => expect(view.getLatestSession()?.status).toBe('authenticated'))
-    writeCurrentUserCache(initialUser)
     return view
   }
+
+  it.each([
+    { previous: 'avatar recovery', nextUserId: 'other-user' },
+    { previous: 'sign-in', nextUserId: 'other-user' },
+    { previous: 'same-account sign-in', nextUserId: user.id },
+  ])(
+    'isolates a pending Me from $previous when another login starts',
+    async ({ previous, nextUserId }) => {
+      const view = await authenticatedView()
+      const session = view.getLatestSession()!
+      const previousMe = createDeferred<ApolloLink.Result>()
+      const nextMe = createDeferred<ApolloLink.Result>()
+      const nextUser = { ...user, id: nextUserId, username: 'new_username' }
+      apiMocks.getMe.mockImplementation(getMe)
+      apiMocks.profileRequest
+        .mockReturnValueOnce(previousMe.promise)
+        .mockReturnValueOnce(nextMe.promise)
+
+      const previousRead =
+        previous === 'avatar recovery' ? getMe('no-cache') : session.authenticateWithCurrentToken()
+      await waitFor(() => expect(apiMocks.profileRequest).toHaveBeenCalledTimes(1))
+
+      setAccessToken('new-login-token')
+      const nextLogin = session.authenticateWithCurrentToken()
+      try {
+        await waitFor(() => expect(apiMocks.profileRequest).toHaveBeenCalledTimes(2))
+        expect(
+          apiMocks.profileRequest.mock.calls.map(([op]) => [
+            op.operationName,
+            op.getContext().headers.authorization,
+          ]),
+        ).toEqual([
+          ['Me', 'Bearer access-token'],
+          ['Me', 'Bearer new-login-token'],
+        ])
+        await act(async () => {
+          nextMe.resolve({ data: { me: nextUser } })
+          await nextLogin
+        })
+        expect(view.getLatestSession()?.user).toEqual(nextUser)
+        expect(apolloClient.readQuery({ query: meQuery })).toEqual({ me: nextUser })
+      } finally {
+        await act(async () => {
+          previousMe.resolve({ data: { me: { ...user, username: 'late_username' } } })
+          nextMe.resolve({ data: { me: nextUser } })
+          await Promise.all([previousRead, nextLogin])
+        })
+      }
+
+      expect(getAccessToken()).toBe('new-login-token')
+      expect(view.getLatestSession()?.user).toEqual(nextUser)
+      expect(apolloClient.readQuery({ query: meQuery })).toEqual({ me: nextUser })
+    },
+  )
+
+  it('discards an in-flight bootstrap Me after logout without writing to the cache', async () => {
+    const pendingMe = createDeferred<ApolloLink.Result>()
+    apiMocks.refreshToken.mockResolvedValueOnce({ accessToken: 'access-token' })
+    apiMocks.getMe.mockImplementation(getMe)
+    apiMocks.profileRequest.mockReturnValueOnce(pendingMe.promise)
+    apiMocks.logout.mockResolvedValueOnce('Logged out')
+
+    const view = renderSessionProvider()
+    mountedRoots.push(view)
+    await waitFor(() => expect(apiMocks.profileRequest).toHaveBeenCalledTimes(1))
+
+    const session = view.getLatestSession()!
+    const bootstrap = session.refreshSession()
+    await act(async () => {
+      await session.logout()
+    })
+    await act(async () => {
+      pendingMe.resolve({ data: { me: user } })
+      await bootstrap
+    })
+
+    expect(view.getLatestSession()?.status).toBe('anonymous')
+    expect(getAccessToken()).toBeNull()
+    expect(apolloClient.readQuery({ query: meQuery })).toBeNull()
+  })
 
   const input = { username: 'updated_name', firstName: 'Updated', lastName: 'Name' }
 
@@ -558,7 +662,6 @@ describe('SessionProvider auth flow', () => {
         setAccessToken('new-login-token')
         apiMocks.getMe.mockResolvedValueOnce(nextUser)
         await session.authenticateWithCurrentToken()
-        writeCurrentUserCache(nextUser)
       },
     },
     {
@@ -650,9 +753,11 @@ describe('SessionProvider auth flow', () => {
     await act(async () => {
       await view.getLatestSession()!.authenticateWithCurrentToken()
     })
-    expect(anonymousSync(user)).toBe(false)
-    expect(bootstrapSync(user)).toBe(false)
-    expect(apolloClient.cache.extract()).toEqual({})
+    const snapshot = apolloClient.cache.extract()
+    const outdatedUser = { ...user, username: 'outdated_username' }
+    expect(anonymousSync(outdatedUser)).toBe(false)
+    expect(bootstrapSync(outdatedUser)).toBe(false)
+    expect(apolloClient.cache.extract()).toEqual(snapshot)
   })
 
   it('rejects results after provider unmount', async () => {
