@@ -1,3 +1,4 @@
+import { MockedProvider } from '@apollo/client/testing/react'
 import { createElement, type ReactNode } from 'react'
 import { renderToString } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -113,7 +114,9 @@ describe('PostDetailsPage', () => {
     })
 
     const view = await PostDetailsPage({ postId: 'post-1' })
-    const html = renderToString(createElement(I18nProvider, null, view))
+    const html = renderToString(
+      createElement(MockedProvider, null, createElement(I18nProvider, null, view)),
+    )
 
     expect(loadInitialPostMocks.getCachedInitialPost).toHaveBeenCalledWith('post-1')
     expect(navigationMocks.notFound).not.toHaveBeenCalled()
