@@ -1,18 +1,14 @@
 import type { ApolloLink } from '@apollo/client/link'
 
-import { getTokenVersion } from '@/shared/lib/auth'
-
 import { refreshAccessToken } from './authRefreshRequest'
 
 const retriedContextKey = 'authRefreshRetried'
 const skippedOperationNames = new Set(['SignIn', 'Logout', 'RefreshToken'])
 
-export type AuthRefreshResult = {
-  token: string
+let inFlightRefresh: {
   version: number
-}
-
-let refreshPromise: Promise<AuthRefreshResult | null> | null = null
+  promise: Promise<string | null>
+} | null = null
 
 export function hasAlreadyRetried(operation: ApolloLink.Operation): boolean {
   return operation.getContext()[retriedContextKey] === true
@@ -37,24 +33,17 @@ export function isRefreshEligible(
   return typeof operationName !== 'string' || !skippedOperationNames.has(operationName)
 }
 
-export function getOrCreateRefreshPromise(): Promise<AuthRefreshResult | null> {
-  if (refreshPromise) {
-    return refreshPromise
+export function getOrCreateRefreshPromise(version: number): Promise<string | null> {
+  if (inFlightRefresh?.version === version) {
+    return inFlightRefresh.promise
   }
 
-  const version = getTokenVersion()
+  const promise = refreshAccessToken().finally(() => {
+    if (inFlightRefresh?.promise === promise) {
+      inFlightRefresh = null
+    }
+  })
 
-  refreshPromise = refreshAccessToken()
-    .then((token): AuthRefreshResult | null => {
-      return token ? { token, version } : null
-    })
-    .finally(() => {
-      refreshPromise = null
-    })
-
-  return refreshPromise
-}
-
-export function clearRefreshPromise(): void {
-  refreshPromise = null
+  inFlightRefresh = { version, promise }
+  return promise
 }

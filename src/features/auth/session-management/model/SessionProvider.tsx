@@ -15,6 +15,7 @@ import {
   clearAccessToken,
   getAccessToken,
   getTokenVersion,
+  incrementTokenVersion,
   setAccessToken,
   subscribeAuthSessionExpired,
 } from '@/shared/lib/auth'
@@ -152,6 +153,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
 
   const logout = useCallback(async () => {
     const requestId = ++sessionRequestIdRef.current
+    incrementTokenVersion()
 
     try {
       await requestLogout()
