@@ -666,6 +666,10 @@ export/upload/set; ошибки оставляют crop для повтора. `
 аватара заблокированы. Сохранение формы профиля независимо; её значения, dirtyFields и ошибки
 не сбрасываются. Session guard проверяет актуальность между этапами, новый sessionId сбрасывает
 только Avatar subtree; retry захватывает свежий synchronizer в пределах исходной сессии.
+Retry перечитывает Me и Public User с `no-cache`, не записывая старый payload setProfilePhoto.
+Save Changes, Avatar save/delete и sync retry используют общую блокировку на время выполнения:
+операции не меняют session snapshot параллельно. В ожидании retry блокировка освобождается;
+редактирование RHF draft не блокируется операциями аватара.
 
 **Цель:** подключить Avatar UI к upload и profile mutations, не повторяя D1.7/D1.8/D3.7.
 

@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { meQuery, writeCurrentUserCache, type CurrentUser } from '@/entities/user/current-user'
+import { userQuery } from '@/entities/user'
 import {
   SessionProvider,
   useSession,
@@ -249,7 +250,9 @@ describe('Edit Profile settings integration', () => {
     await act(async () => {
       expect(session.createCurrentUserSynchronizer()({ ...user, aboutMe: 'Refreshed' })).toBe(true)
     })
-    api.request.mockResolvedValueOnce({ data: { me: withAvatar } })
+    api.request
+      .mockResolvedValueOnce({ data: { me: withAvatar } })
+      .mockResolvedValueOnce({ data: { user: { ...withAvatar, __typename: 'User' } } })
     await click('Retry synchronization')
     await waitFor(() => expect(session.user?.avatar).toEqual(withAvatar.avatar))
     expect(container.querySelector('form')).toBe(form)
@@ -262,7 +265,115 @@ describe('Edit Profile settings integration', () => {
       'SetProfilePhoto',
       'Me',
       'Me',
+      'User',
     ])
+  })
+
+  it('refreshes public profile fields on avatar retry after Save Changes', async () => {
+    await render()
+    await selectAvatar()
+    api.request
+      .mockResolvedValueOnce({ data: { setProfilePhoto: withAvatar } })
+      .mockRejectedValueOnce(new Error('Offline'))
+    await click('Save crop')
+    await waitFor(() => expect(container.textContent).toContain('The photo change was saved'))
+    await changeInput(username(), 'new_name')
+    await changeInput(container.querySelector('textarea')!, 'New bio')
+    const updated = { ...withAvatar, username: 'new_name', aboutMe: 'New bio' }
+    api.request.mockResolvedValueOnce({ data: { updateProfile: updated } })
+    await submit()
+    await waitFor(() => expect(session.user?.username).toBe('new_name'))
+    api.request
+      .mockResolvedValueOnce({ data: { me: updated } })
+      .mockResolvedValueOnce({ data: { user: { ...updated, __typename: 'User' } } })
+    await click('Retry synchronization')
+    await waitFor(() => expect(container.textContent).not.toContain('The photo change was saved'))
+    expect(apolloClient.readQuery({ query: userQuery, variables: { id: user.id } })).toMatchObject({
+      user: { username: 'new_name', aboutMe: 'New bio', avatar: withAvatar.avatar },
+    })
+    expect(api.uploadAvatar).toHaveBeenCalledOnce()
+    expect(
+      api.request.mock.calls.filter(([operation]) => operation.operationName === 'SetProfilePhoto'),
+    ).toHaveLength(1)
+  })
+
+  it.each(['avatar', 'profile'])(
+    'coordinates saves when %s starts first without losing the draft',
+    async (first) => {
+      await render()
+      await changeInput(username(), 'draft_name')
+      await selectAvatar()
+      const form = container.querySelector('form')
+      const pending = Promise.withResolvers<ApolloLink.Result>()
+      const savedProfile = { ...withAvatar, username: 'draft_name' }
+      if (first === 'avatar') {
+        api.request.mockReturnValueOnce(pending.promise)
+        await click('Save crop')
+        await waitFor(() => expect(api.request).toHaveBeenCalledTimes(1))
+        expect(container.querySelector('button[type="submit"]')).toBeDisabled()
+        expect(username()).toBeEnabled()
+        await submit()
+        expect(api.request).toHaveBeenCalledTimes(1)
+        api.request.mockResolvedValueOnce({ data: { me: withAvatar } })
+        await act(async () => pending.resolve({ data: { setProfilePhoto: withAvatar } }))
+        await waitFor(() => expect(container.querySelector('button[type="submit"]')).toBeEnabled())
+        expect(username()).toHaveValue('draft_name')
+        api.request.mockResolvedValueOnce({ data: { updateProfile: savedProfile } })
+        await submit()
+      } else {
+        api.request.mockReturnValueOnce(pending.promise)
+        await submit()
+        await waitFor(() => expect(api.request).toHaveBeenCalledTimes(1))
+        await click('Save crop')
+        expect(api.uploadAvatar).not.toHaveBeenCalled()
+        await act(async () =>
+          pending.resolve({ data: { updateProfile: { ...user, username: 'draft_name' } } }),
+        )
+        await waitFor(() => expect(username()).toBeEnabled())
+        api.request
+          .mockResolvedValueOnce({ data: { setProfilePhoto: savedProfile } })
+          .mockResolvedValueOnce({ data: { me: savedProfile } })
+        await click('Save crop')
+      }
+      await waitFor(() =>
+        expect(session.user).toMatchObject({ username: 'draft_name', avatar: withAvatar.avatar }),
+      )
+      expect(container.querySelector('form')).toBe(form)
+      expect(username()).toHaveValue('draft_name')
+      expect(container.querySelector('[role="alert"]')).toBeNull()
+      expect(
+        api.request.mock.calls.filter(([operation]) => operation.operationName === 'UpdateProfile'),
+      ).toHaveLength(1)
+    },
+  )
+
+  it('does not release a new session save when an old avatar upload completes', async () => {
+    await render()
+    await selectAvatar()
+    const oldUpload = Promise.withResolvers<string>()
+    api.uploadAvatar.mockReturnValueOnce(oldUpload.promise)
+    await click('Save crop')
+    await act(async () => {
+      setAccessToken('new-token')
+      api.getMe.mockResolvedValueOnce(user)
+      await session.authenticateWithCurrentToken()
+    })
+    await changeInput(username(), 'draft_name')
+    await selectAvatar()
+    const newUpload = Promise.withResolvers<string>()
+    api.uploadAvatar.mockReturnValueOnce(newUpload.promise)
+    await click('Save crop')
+    await act(async () => oldUpload.resolve('old-file'))
+    expect(container.querySelector('button[type="submit"]')).toBeDisabled()
+    await submit()
+    expect(api.request).not.toHaveBeenCalled()
+    api.request
+      .mockResolvedValueOnce({ data: { setProfilePhoto: withAvatar } })
+      .mockResolvedValueOnce({ data: { me: withAvatar } })
+    await act(async () => newUpload.resolve('file-1'))
+    await waitFor(() => expect(container.querySelector('button[type="submit"]')).toBeEnabled())
+    expect(username()).toHaveValue('draft_name')
+    expect(container.querySelector('[role="alert"]')).toBeNull()
   })
 
   it('keeps the crop after a save error and blocks duplicate saves', async () => {

@@ -1,10 +1,4 @@
-import {
-  getMe,
-  getUser,
-  type CurrentUser,
-  type PublicUser,
-  writePublicUserCache,
-} from '@/entities/user'
+import { getMe, getUser, type CurrentUser, writePublicUserCache } from '@/entities/user'
 
 import { deleteProfilePhoto, setProfilePhoto, type ProfilePhotoUser } from '../api/avatarUploadApi'
 import { uploadAvatar } from './uploadAvatar'
@@ -35,6 +29,7 @@ export async function uploadAndSetProfileAvatar(
     { kind: 'set', publicUser, userId: publicUser.id },
     synchronizeCurrentUser,
     uploadOptions?.isSessionCurrent,
+    publicUser,
   )
 }
 
@@ -57,12 +52,15 @@ export async function synchronizeProfileAvatar(
   operation: AvatarSyncOperation,
   synchronizeCurrentUser: CurrentUserSynchronizer,
   isSessionCurrent?: () => boolean,
+  initialPublicUser?: ProfilePhotoUser,
 ): Promise<AvatarSyncResult> {
   try {
     assertAvatarSession(isSessionCurrent)
     const [currentUser, publicUser] = await Promise.all([
       getMe('no-cache'),
-      getPublicUserForSynchronization(operation),
+      initialPublicUser
+        ? Promise.resolve(initialPublicUser)
+        : getUser(operation.userId, 'no-cache'),
     ])
 
     if (
@@ -80,14 +78,4 @@ export async function synchronizeProfileAvatar(
   } catch {
     return { operation, status: 'sync-pending' }
   }
-}
-
-function getPublicUserForSynchronization(
-  operation: AvatarSyncOperation,
-): Promise<PublicUser | null> {
-  if (operation.kind === 'set') {
-    return Promise.resolve(operation.publicUser)
-  }
-
-  return getUser(operation.userId, 'no-cache')
 }

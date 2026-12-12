@@ -60,6 +60,10 @@ mutation payload; после delete перечитать публичный User
 Save после crop запускает export/upload/set, ошибки сохраняют crop. `sync-pending` повторяет
 только чтение/синхронизацию; upload/set/delete не повторяются. Session guard проверяется между
 этапами, смена sessionId очищает Avatar draft/pending, не связывая их с RHF.
+При retry заново читаются Me и Public User с `no-cache`, даже после set: сохранённый payload
+мутации не должен перезаписать username/aboutMe, изменённые после неё. В настройках Save Changes
+и Avatar save/delete/sync retry взаимно исключаются на время выполнения; ожидание retry
+не блокирует сохранение профиля. RHF draft и проверки сессии сохраняются.
 Правило updateProfile «без второго Me» к Avatar не относится. Live-приёмка ещё не подтверждена.
 
 ### Открытые вопросы и rollout

@@ -22,6 +22,8 @@ export function EditProfileForm({
   initialValues,
   locationDisabled = false,
   onSubmitAction,
+  onSaveStart,
+  saveDisabled = false,
 }: EditProfileFormProps) {
   const { t } = useI18n()
   const formId = useId()
@@ -45,6 +47,8 @@ export function EditProfileForm({
   const cityOptions = cityOptionsByCountryValue[selectedCountry] ?? []
 
   const onSubmit = async (values: EditProfileFormValues): Promise<void> => {
+    const finishSave = onSaveStart?.()
+    if (finishSave === null) return
     clearErrors()
     setSubmitError(null)
 
@@ -55,12 +59,14 @@ export function EditProfileForm({
       const fieldErrors = getEditProfileErrors(error, t.profile.edit)
       if (fieldErrors.length === 0) setSubmitError(t.profile.edit.saveFailed)
       for (const { field, message, type } of fieldErrors) setError(field, { message, type })
+    } finally {
+      finishSave?.()
     }
   }
 
   const submitForm = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
-    if (submitInFlightRef.current) return
+    if (submitInFlightRef.current || saveDisabled) return
     submitInFlightRef.current = true
     try {
       await handleSubmit(onSubmit)(event)
@@ -232,7 +238,7 @@ export function EditProfileForm({
 
       <div className={styles.actions}>
         <Button
-          disabled={!isDirty || !isValid}
+          disabled={!isDirty || !isValid || saveDisabled}
           form={formId}
           loading={isSubmitting}
           loadingText={t.profile.edit.saving}

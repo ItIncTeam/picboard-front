@@ -94,15 +94,18 @@ describe('profile avatar synchronization', () => {
     expect(apiMocks.setProfilePhoto).toHaveBeenCalledWith('file-1')
     expect(entityMocks.getMe).toHaveBeenCalledWith('no-cache')
     expect(synchronize).toHaveBeenCalledWith(currentUser)
+    expect(entityMocks.getUser).not.toHaveBeenCalled()
     expect(entityMocks.writePublicUserCache).toHaveBeenCalledWith(publicUser)
   })
 
-  it('returns a set receipt when Me sync fails and recovers without another upload or set', async () => {
+  it('refreshes changed public fields when retrying a set receipt without another upload or set', async () => {
     const synchronize = vi.fn(() => true)
     const file = new File(['avatar'], 'avatar.jpg')
     uploadMocks.uploadAvatar.mockResolvedValueOnce('file-1')
     apiMocks.setProfilePhoto.mockResolvedValueOnce(publicUser)
     entityMocks.getMe.mockRejectedValueOnce(new Error('Offline')).mockResolvedValueOnce(currentUser)
+    const refreshedPublicUser = { ...publicUser, username: 'new-name', aboutMe: 'New bio' }
+    entityMocks.getUser.mockResolvedValueOnce(refreshedPublicUser)
 
     const pending = await uploadAndSetProfileAvatar(file, synchronize)
 
@@ -120,7 +123,8 @@ describe('profile avatar synchronization', () => {
     })
     expect(uploadMocks.uploadAvatar).toHaveBeenCalledOnce()
     expect(apiMocks.setProfilePhoto).toHaveBeenCalledOnce()
-    expect(entityMocks.writePublicUserCache).toHaveBeenCalledWith(publicUser)
+    expect(entityMocks.getUser).toHaveBeenCalledWith('user-1', 'no-cache')
+    expect(entityMocks.writePublicUserCache).toHaveBeenCalledWith(refreshedPublicUser)
   })
 
   it('returns a delete receipt when Public User sync fails and recovers without another delete', async () => {
@@ -155,6 +159,7 @@ describe('profile avatar synchronization', () => {
   })
 
   it('does not write cache after a session change or a different Me user', async () => {
+    entityMocks.getUser.mockResolvedValue(publicUser)
     entityMocks.getMe
       .mockResolvedValueOnce(currentUser)
       .mockResolvedValueOnce({ ...currentUser, id: 'other-user' })

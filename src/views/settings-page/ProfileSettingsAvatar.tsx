@@ -12,7 +12,12 @@ import {
   type AvatarSyncResult,
 } from '@/features/edit-profile-avatar'
 
-export function ProfileSettingsAvatar() {
+type ProfileSettingsAvatarProps = {
+  onSaveStart: () => (() => void) | null
+  saveDisabled: boolean
+}
+
+export function ProfileSettingsAvatar({ onSaveStart, saveDisabled }: ProfileSettingsAvatarProps) {
   const { user, createCurrentUserSynchronizer, createSessionGuard } = useSession()
   const [pending, setPending] = useState<{
     operation: AvatarSyncOperation
@@ -64,6 +69,8 @@ export function ProfileSettingsAvatar() {
       onSaveAvatar={saveAvatar}
       onRetrySync={retrySync}
       syncPending={pending !== null}
+      onSaveStart={onSaveStart}
+      saveDisabled={saveDisabled}
     />
   )
 }

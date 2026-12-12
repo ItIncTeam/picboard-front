@@ -19,6 +19,8 @@ type AvatarDraftPickerProps = {
   onSaveAvatar?: (selection: AvatarCropSelection) => Promise<void>
   onRetrySync?: () => Promise<void>
   syncPending?: boolean
+  onSaveStart?: () => (() => void) | null
+  saveDisabled?: boolean
 }
 
 export function AvatarDraftPicker({
@@ -27,6 +29,8 @@ export function AvatarDraftPicker({
   onSaveAvatar,
   onRetrySync,
   syncPending = false,
+  onSaveStart,
+  saveDisabled = false,
 }: AvatarDraftPickerProps) {
   const { t } = useI18n()
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -39,7 +43,7 @@ export function AvatarDraftPicker({
   const [isDeleting, setIsDeleting] = useState(false)
   const [deletedAvatarUrl, setDeletedAvatarUrl] = useState<string | null>(null)
   const savedAvatarUrl = initialSavedAvatarUrl === deletedAvatarUrl ? null : initialSavedAvatarUrl
-  const disabled = isDeleting || isSaving || syncPending
+  const disabled = isDeleting || isSaving || syncPending || saveDisabled
   const {
     cancelCandidate,
     cancelDraft,
@@ -85,10 +89,18 @@ export function AvatarDraftPicker({
   }
 
   const confirmDelete = async (): Promise<void> => {
-    if (isDeletingRef.current || isSavingRef.current || syncPending || !savedAvatarUrl) {
+    if (
+      isDeletingRef.current ||
+      isSavingRef.current ||
+      syncPending ||
+      saveDisabled ||
+      !savedAvatarUrl
+    ) {
       return
     }
 
+    const finishSave = onSaveStart?.()
+    if (finishSave === null) return
     isDeletingRef.current = true
     setDeleteError(null)
     setIsDeleting(true)
@@ -101,6 +113,8 @@ export function AvatarDraftPicker({
       setIsDeleting(false)
 
       return
+    } finally {
+      finishSave?.()
     }
 
     setDeletedAvatarUrl(savedAvatarUrl)
@@ -117,6 +131,8 @@ export function AvatarDraftPicker({
       return
     }
 
+    const finishSave = onSaveStart?.()
+    if (finishSave === null) return
     isSavingRef.current = true
     setIsSaving(true)
     setSaveError(null)
@@ -128,18 +144,22 @@ export function AvatarDraftPicker({
     } catch {
       setSaveError(t.profile.avatar.saveFailed)
     } finally {
+      finishSave?.()
       isSavingRef.current = false
       setIsSaving(false)
     }
   }
 
   const retrySync = async (): Promise<void> => {
-    if (!onRetrySync || isSavingRef.current || isDeletingRef.current) return
+    if (!onRetrySync || isSavingRef.current || isDeletingRef.current || saveDisabled) return
+    const finishSave = onSaveStart?.()
+    if (finishSave === null) return
     isSavingRef.current = true
     setIsSaving(true)
     try {
       await onRetrySync()
     } finally {
+      finishSave?.()
       isSavingRef.current = false
       setIsSaving(false)
     }
@@ -221,7 +241,11 @@ export function AvatarDraftPicker({
       {syncPending ? (
         <div>
           <p role="alert">{t.profile.avatar.syncPending}</p>
-          <Button disabled={isSaving} onClick={() => void retrySync()} type="button">
+          <Button
+            disabled={isSaving || saveDisabled}
+            onClick={() => void retrySync()}
+            type="button"
+          >
             {t.profile.avatar.retrySync}
           </Button>
         </div>
