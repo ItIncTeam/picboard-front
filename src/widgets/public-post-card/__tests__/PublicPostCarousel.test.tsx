@@ -1,4 +1,4 @@
-import { act } from 'react'
+import { act, type ComponentProps } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -7,6 +7,11 @@ import '@/app/globals.css'
 import type { PostImage } from '@/entities/post'
 import { I18nProvider } from '@/shared/lib/i18n'
 import { PublicPostCarousel } from '../ui/PublicPostCarousel'
+
+vi.mock('next/link', () => ({
+  __esModule: true,
+  default: ({ children, ...props }: ComponentProps<'a'>) => <a {...props}>{children}</a>,
+}))
 
 vi.mock('next/image', () => ({
   __esModule: true,
