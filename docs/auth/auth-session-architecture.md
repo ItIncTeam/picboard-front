@@ -186,8 +186,9 @@ setAccessToken(new accessToken)
 retry original operation once
 ```
 
-Concurrent `401` responses share one in-flight refresh promise. Only one `refreshToken` request is
-sent; queued operations retry after the same refresh result resolves.
+Apollo captures the session generation when it attaches authorization to the initial request.
+Concurrent `401` responses from that generation share one in-flight refresh. Each queued operation
+can retry once after a successful refresh while its original generation is still current.
 
 Refresh is skipped for:
 
@@ -198,7 +199,8 @@ Refresh is skipped for:
 - operations already retried once;
 - `403` / `FORBIDDEN` errors.
 
-Refresh failure falls back to the existing invalidation flow:
+If refresh fails in the current session, the queued operations end with their original auth
+errors and the session is invalidated once:
 
 ```txt
 refreshToken fails or returns no accessToken
@@ -215,10 +217,10 @@ anonymous
 The shared event channel lives in `shared/lib/auth`. Apollo does not import `SessionProvider`,
 `useSession`, or any feature/session-management module.
 
-`accessTokenStore` keeps a token version counter. Clearing the token increments the version, and
-refresh-on-401 captures the version before calling `refreshToken`. If logout or another session
-transition clears/replaces the token while refresh is in flight, the stale refresh result is
-discarded and the original operation is not retried.
+`accessTokenStore` uses its version counter as the session generation. Sign-in, including signing
+in again to the same account, and clearing the token advance the generation. An access token refresh
+within the session preserves it. After a session change, late auth errors and refresh results from
+the previous generation cannot start a refresh, retry an operation, or invalidate the current session.
 
 ## Protected Routes
 
@@ -244,7 +246,7 @@ Logout is implemented.
 
 Current sequence:
 
-1. Call `logout`.
+1. Advance the session generation and call `logout` with the current access token.
 2. Clear the in-memory `accessToken`.
 3. Clear frontend session state.
 4. Move session state to `anonymous`.

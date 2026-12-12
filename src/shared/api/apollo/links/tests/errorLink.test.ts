@@ -19,7 +19,6 @@ vi.mock('../authRefreshRequest', () => ({
   refreshAccessToken: refreshRequestMocks.refreshAccessToken,
 }))
 
-import { clearRefreshPromise } from '../authRefreshQueue'
 import { authLink } from '../authLink'
 import { errorLink } from '../errorLink'
 
@@ -73,6 +72,7 @@ const executeLink = <TData>(
   link: ApolloLink,
   operationName: string,
   context?: Record<string, unknown>,
+  operationType = 'query',
 ): Promise<TData> => {
   return new Promise<TData>((resolve, reject) => {
     ApolloLink.execute(
@@ -80,7 +80,7 @@ const executeLink = <TData>(
       {
         context,
         query: parse(`
-          query ${operationName} {
+          ${operationType} ${operationName} {
             me {
               id
             }
@@ -102,6 +102,7 @@ const createRetryableLink = () => {
 
   const link = ApolloLink.from([
     errorLink,
+    authLink,
     new ApolloLink(() => {
       requestCount += 1
 
@@ -130,6 +131,39 @@ const createRetryableLink = () => {
   }
 }
 
+const createDeferredTransport = (initialRequestCount: number, retryStatus?: number) => {
+  const requests: Array<{
+    authorization: string | undefined
+    name: string | undefined
+    reject: (status: number) => void
+  }> = []
+  const link = ApolloLink.from([
+    errorLink,
+    authLink,
+    new ApolloLink(
+      (operation) =>
+        new Observable<ApolloLink.Result>((observer) => {
+          const response = createDeferred<number>()
+          requests.push({
+            authorization: operation.getContext().headers?.authorization,
+            name: operation.operationName,
+            reject: response.resolve,
+          })
+
+          if (requests.length <= initialRequestCount) {
+            void response.promise.then((status) => observer.error(createServerError(status)))
+          } else if (retryStatus) {
+            observer.error(createServerError(retryStatus))
+          } else {
+            observer.next({ data: { me: { id: 'user-id' } } })
+            observer.complete()
+          }
+        }),
+    ),
+  ])
+  return { link, requests }
+}
+
 describe('errorLink refresh-on-401 behavior', () => {
   let authSessionExpiredCount = 0
   let unsubscribeAuthSessionExpired: (() => void) | null = null
@@ -137,7 +171,6 @@ describe('errorLink refresh-on-401 behavior', () => {
   beforeEach(() => {
     authSessionExpiredCount = 0
     clearAccessToken()
-    clearRefreshPromise()
     refreshRequestMocks.refreshAccessToken.mockReset()
     unsubscribeAuthSessionExpired = subscribeAuthSessionExpired(() => {
       authSessionExpiredCount += 1
@@ -148,7 +181,6 @@ describe('errorLink refresh-on-401 behavior', () => {
     unsubscribeAuthSessionExpired?.()
     unsubscribeAuthSessionExpired = null
     clearAccessToken()
-    clearRefreshPromise()
   })
 
   it('refreshes access token and retries an eligible 401 operation', async () => {
@@ -275,31 +307,179 @@ describe('errorLink refresh-on-401 behavior', () => {
     expect(authSessionExpiredCount).toBe(0)
   })
 
-  it('clears session and forwards the operation when refresh fails', async () => {
-    let requestCount = 0
-
+  it('rejects concurrent operations without resending the stale bearer when refresh fails', async () => {
+    const refresh = createDeferred<string | null>()
     setAccessToken('stale-access-token')
-    refreshRequestMocks.refreshAccessToken.mockResolvedValueOnce(null)
+    refreshRequestMocks.refreshAccessToken.mockReturnValueOnce(refresh.promise)
+    const { link, requests } = createDeferredTransport(2, 401)
+    const results = Promise.allSettled([executeLink(link, 'Me'), executeLink(link, 'OtherQuery')])
+    await vi.waitFor(() => expect(requests).toHaveLength(2))
+    requests[0].reject(401)
+    requests[1].reject(401)
+    await vi.waitFor(() => expect(refreshRequestMocks.refreshAccessToken).toHaveBeenCalledTimes(1))
 
-    const link = ApolloLink.from([
-      errorLink,
-      new ApolloLink(() => {
-        requestCount += 1
+    refresh.resolve(null)
 
-        return new Observable<ApolloLink.Result>((observer) => {
-          observer.error(createServerError(401))
-        })
-      }),
+    expect(await results).toEqual([
+      { status: 'rejected', reason: expect.objectContaining({ statusCode: 401 }) },
+      { status: 'rejected', reason: expect.objectContaining({ statusCode: 401 }) },
     ])
-
-    await expect(executeLink(link, 'Me')).rejects.toMatchObject({
-      statusCode: 401,
-    })
-
-    expect(refreshRequestMocks.refreshAccessToken).toHaveBeenCalledTimes(1)
+    expect(requests.map((request) => request.authorization)).toEqual([
+      'Bearer stale-access-token',
+      'Bearer stale-access-token',
+    ])
     expect(getAccessToken()).toBeNull()
-    expect(requestCount).toBe(2)
     expect(authSessionExpiredCount).toBe(1)
+  })
+
+  it.each([401, 403])(
+    'ignores a late %s for a mutation sent by a previous session',
+    async (status) => {
+      setAccessToken('session-a')
+      const { link, requests } = createDeferredTransport(1)
+      refreshRequestMocks.refreshAccessToken.mockResolvedValue('refreshed-session-b')
+      const result = executeLink(link, 'UpdateProfile', undefined, 'mutation').catch(
+        (error: unknown) => error,
+      )
+      await vi.waitFor(() => expect(requests).toHaveLength(1))
+
+      setAccessToken('session-b')
+      requests[0].reject(status)
+
+      expect(await result).toMatchObject({ statusCode: status })
+      expect(refreshRequestMocks.refreshAccessToken).not.toHaveBeenCalled()
+      expect(requests.map((request) => request.authorization)).toEqual(['Bearer session-a'])
+      expect(getAccessToken()).toBe('session-b')
+      expect(authSessionExpiredCount).toBe(0)
+    },
+  )
+
+  it.each([
+    ['replacement session', 'session-b'],
+    ['same-account sign-in', 'session-a'],
+    ['logout', null],
+  ])('ignores a failed refresh after %s', async (_, nextToken) => {
+    const refresh = createDeferred<string | null>()
+    refreshRequestMocks.refreshAccessToken.mockReturnValueOnce(refresh.promise)
+    setAccessToken('session-a')
+    const { link, requests } = createDeferredTransport(1, 401)
+    const result = executeLink(link, 'Me').catch((error: unknown) => error)
+    await vi.waitFor(() => expect(requests).toHaveLength(1))
+    requests[0].reject(401)
+    await vi.waitFor(() => expect(refreshRequestMocks.refreshAccessToken).toHaveBeenCalledTimes(1))
+
+    if (nextToken === null) {
+      clearAccessToken()
+    } else {
+      setAccessToken(nextToken)
+    }
+    refresh.resolve(null)
+
+    expect(await result).toMatchObject({ statusCode: 401 })
+    expect(requests).toHaveLength(1)
+    expect(getAccessToken()).toBe(nextToken)
+    expect(authSessionExpiredCount).toBe(0)
+  })
+
+  it('keeps a new session refresh in flight when the previous session refresh settles', async () => {
+    const oldRefresh = createDeferred<string | null>()
+    const newRefresh = createDeferred<string | null>()
+    refreshRequestMocks.refreshAccessToken
+      .mockReturnValueOnce(oldRefresh.promise)
+      .mockReturnValueOnce(newRefresh.promise)
+      .mockResolvedValue(null)
+    const { link, requests } = createDeferredTransport(3)
+
+    setAccessToken('session-a')
+    const oldResult = executeLink(link, 'OldMutation', undefined, 'mutation').catch(
+      (error: unknown) => error,
+    )
+    await vi.waitFor(() => expect(requests).toHaveLength(1))
+    requests[0].reject(401)
+    await vi.waitFor(() => expect(refreshRequestMocks.refreshAccessToken).toHaveBeenCalledTimes(1))
+
+    setAccessToken('session-b')
+    const newResult = executeLink(link, 'NewQuery').catch((error: unknown) => error)
+    await vi.waitFor(() => expect(requests).toHaveLength(2))
+    requests[1].reject(401)
+    await vi.waitFor(() => expect(refreshRequestMocks.refreshAccessToken).toHaveBeenCalledTimes(2))
+
+    oldRefresh.resolve('refreshed-session-a')
+    expect(await oldResult).toMatchObject({ statusCode: 401 })
+    expect(getAccessToken()).toBe('session-b')
+
+    const otherResult = executeLink(link, 'OtherQuery').catch((error: unknown) => error)
+    await vi.waitFor(() => expect(requests).toHaveLength(3))
+    requests[2].reject(401)
+    newRefresh.resolve('refreshed-session-b')
+
+    expect(await Promise.all([newResult, otherResult])).toEqual([
+      { me: { id: 'user-id' } },
+      { me: { id: 'user-id' } },
+    ])
+    expect(refreshRequestMocks.refreshAccessToken).toHaveBeenCalledTimes(2)
+    expect(requests.map(({ name, authorization }) => [name, authorization])).toEqual([
+      ['OldMutation', 'Bearer session-a'],
+      ['NewQuery', 'Bearer session-b'],
+      ['OtherQuery', 'Bearer session-b'],
+      ['NewQuery', 'Bearer refreshed-session-b'],
+      ['OtherQuery', 'Bearer refreshed-session-b'],
+    ])
+    expect(getAccessToken()).toBe('refreshed-session-b')
+    expect(authSessionExpiredCount).toBe(0)
+  })
+
+  it('returns the retry error after one retry with the refreshed bearer', async () => {
+    const refresh = createDeferred<string | null>()
+    setAccessToken('stale-access-token')
+    refreshRequestMocks.refreshAccessToken.mockReturnValueOnce(refresh.promise)
+    const { link, requests } = createDeferredTransport(1, 401)
+    const result = executeLink(link, 'Me').catch((error: unknown) => error)
+    await vi.waitFor(() => expect(requests).toHaveLength(1))
+    requests[0].reject(401)
+    await vi.waitFor(() => expect(refreshRequestMocks.refreshAccessToken).toHaveBeenCalledTimes(1))
+
+    refresh.resolve('new-access-token')
+
+    expect(await result).toMatchObject({ statusCode: 401 })
+    expect(refreshRequestMocks.refreshAccessToken).toHaveBeenCalledTimes(1)
+    expect(requests.map((request) => request.authorization)).toEqual([
+      'Bearer stale-access-token',
+      'Bearer new-access-token',
+    ])
+  })
+
+  it('retries only once when an operation reports multiple auth errors before refresh settles', async () => {
+    const refresh = createDeferred<string | null>()
+    const retry = createDeferred<ApolloLink.Result>()
+    const transport = vi.fn(
+      () =>
+        new Observable<ApolloLink.Result>((observer) => {
+          if (transport.mock.calls.length === 1) {
+            observer.next({
+              errors: [{ message: 'Unauthorized', extensions: { code: 'UNAUTHENTICATED' } }],
+            })
+            observer.error(createServerError(401))
+            return
+          }
+
+          void retry.promise.then((result) => {
+            observer.next(result)
+            observer.complete()
+          })
+        }),
+    )
+    setAccessToken('stale-access-token')
+    refreshRequestMocks.refreshAccessToken.mockReturnValueOnce(refresh.promise)
+    const link = ApolloLink.from([errorLink, authLink, new ApolloLink(transport)])
+    const result = executeLink(link, 'Me')
+    await vi.waitFor(() => expect(refreshRequestMocks.refreshAccessToken).toHaveBeenCalledTimes(1))
+
+    refresh.resolve('new-access-token')
+    retry.resolve({ data: { me: { id: 'user-id' } } })
+
+    await expect(result).resolves.toEqual({ me: { id: 'user-id' } })
+    expect(transport).toHaveBeenCalledTimes(2)
   })
 
   it('shares one refresh request across simultaneous 401 operations', async () => {
@@ -311,6 +491,7 @@ describe('errorLink refresh-on-401 behavior', () => {
 
     const link = ApolloLink.from([
       errorLink,
+      authLink,
       new ApolloLink(() => {
         requestCount += 1
         const currentRequestCount = requestCount
@@ -369,6 +550,7 @@ describe('errorLink refresh-on-401 behavior', () => {
 
     const link = ApolloLink.from([
       errorLink,
+      authLink,
       new ApolloLink(() => {
         requestCount += 1
 
@@ -444,6 +626,7 @@ describe('errorLink refresh-on-401 behavior', () => {
 
     const link = ApolloLink.from([
       errorLink,
+      authLink,
       new ApolloLink(() => {
         return new Observable<ApolloLink.Result>((observer) => {
           observer.error(createServerError(500))

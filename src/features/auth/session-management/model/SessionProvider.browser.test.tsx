@@ -1,4 +1,5 @@
 import type { ApolloLink } from '@apollo/client/core'
+import { ServerError } from '@apollo/client/errors'
 import { act, useEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -46,22 +47,27 @@ const assetMocks = vi.hoisted(() => {
 vi.mock('@/shared/api', async () => {
   const { ApolloClient, ApolloLink, InMemoryCache, Observable } =
     await import('@apollo/client/core')
+  const { authLink, errorLink } = await import('@/shared/api/apollo/links')
 
   return {
     apolloClient: new ApolloClient({
       cache: new InMemoryCache(),
-      link: new ApolloLink(
-        (operation) =>
-          new Observable((observer) => {
-            void apiMocks.profileRequest(operation).then(
-              (result: ApolloLink.Result) => {
-                observer.next(result)
-                observer.complete()
-              },
-              (error: unknown) => observer.error(error),
-            )
-          }),
-      ),
+      link: ApolloLink.from([
+        errorLink,
+        authLink,
+        new ApolloLink(
+          (operation) =>
+            new Observable((observer) => {
+              void apiMocks.profileRequest(operation).then(
+                (result: ApolloLink.Result) => {
+                  observer.next(result)
+                  observer.complete()
+                },
+                (error: unknown) => observer.error(error),
+              )
+            }),
+        ),
+      ]),
     }),
   }
 })
@@ -208,6 +214,7 @@ describe('SessionProvider auth flow', () => {
     apiMocks.logout.mockReset()
     apiMocks.refreshToken.mockReset()
     navigationMocks.replace.mockReset()
+    vi.restoreAllMocks()
     clearAccessToken()
   })
 
@@ -417,6 +424,35 @@ describe('SessionProvider auth flow', () => {
   }
 
   const input = { username: 'updated_name', firstName: 'Updated', lastName: 'Name' }
+
+  it('does not retry a pre-logout mutation while the logout response is pending', async () => {
+    const view = await authenticatedView()
+    const refresh = createDeferred<Response>()
+    const logout = createDeferred<string>()
+    const unauthorized = new ServerError('HTTP 401', {
+      bodyText: '',
+      response: new Response('', { status: 401 }),
+    })
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockReturnValue(refresh.promise)
+    apiMocks.profileRequest.mockRejectedValue(unauthorized)
+    apiMocks.logout.mockReturnValueOnce(logout.promise)
+
+    const mutation = updateProfile(input).catch((error: unknown) => error)
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+    const logoutResult = view.getLatestSession()?.logout()
+
+    refresh.resolve(Response.json({ data: { refreshToken: { accessToken: 'late-token' } } }))
+    expect(await mutation).toBe(unauthorized)
+    expect(apiMocks.profileRequest).toHaveBeenCalledTimes(1)
+    expect(getAccessToken()).toBe('access-token')
+
+    await act(async () => {
+      logout.resolve('Logged out')
+      await logoutResult
+    })
+    expect(getAccessToken()).toBeNull()
+    expect(view.getLatestSession()?.status).toBe('anonymous')
+  })
 
   it.each([
     {

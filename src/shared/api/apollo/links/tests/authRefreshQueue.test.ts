@@ -1,7 +1,7 @@
 import type { ApolloLink } from '@apollo/client/link'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { clearAccessToken, getTokenVersion, setAccessToken } from '@/shared/lib/auth'
+import { clearAccessToken, getTokenVersion } from '@/shared/lib/auth'
 
 const refreshRequestMocks = vi.hoisted(() => ({
   refreshAccessToken: vi.fn<() => Promise<string | null>>(),
@@ -12,7 +12,6 @@ vi.mock('../authRefreshRequest', () => ({
 }))
 
 import {
-  clearRefreshPromise,
   getOrCreateRefreshPromise,
   hasAlreadyRetried,
   isRefreshEligible,
@@ -42,13 +41,11 @@ function createOperation(operationName: string | undefined): ApolloLink.Operatio
 
 describe('auth refresh queue', () => {
   beforeEach(() => {
-    clearRefreshPromise()
     clearAccessToken()
     refreshRequestMocks.refreshAccessToken.mockReset()
   })
 
   afterEach(() => {
-    clearRefreshPromise()
     clearAccessToken()
   })
 
@@ -108,8 +105,9 @@ describe('auth refresh queue', () => {
     it('returns the same promise for concurrent calls', () => {
       refreshRequestMocks.refreshAccessToken.mockResolvedValueOnce('new-access-token')
 
-      const firstPromise = getOrCreateRefreshPromise()
-      const secondPromise = getOrCreateRefreshPromise()
+      const version = getTokenVersion()
+      const firstPromise = getOrCreateRefreshPromise(version)
+      const secondPromise = getOrCreateRefreshPromise(version)
 
       expect(firstPromise).toBe(secondPromise)
       expect(refreshRequestMocks.refreshAccessToken).toHaveBeenCalledTimes(1)
@@ -120,12 +118,9 @@ describe('auth refresh queue', () => {
         .mockResolvedValueOnce('first-access-token')
         .mockResolvedValueOnce('second-access-token')
 
-      await expect(getOrCreateRefreshPromise()).resolves.toMatchObject({
-        token: 'first-access-token',
-      })
-      await expect(getOrCreateRefreshPromise()).resolves.toMatchObject({
-        token: 'second-access-token',
-      })
+      const version = getTokenVersion()
+      await expect(getOrCreateRefreshPromise(version)).resolves.toBe('first-access-token')
+      await expect(getOrCreateRefreshPromise(version)).resolves.toBe('second-access-token')
 
       expect(refreshRequestMocks.refreshAccessToken).toHaveBeenCalledTimes(2)
     })
@@ -133,23 +128,7 @@ describe('auth refresh queue', () => {
     it('resolves null when refreshAccessToken returns null', async () => {
       refreshRequestMocks.refreshAccessToken.mockResolvedValueOnce(null)
 
-      await expect(getOrCreateRefreshPromise()).resolves.toBeNull()
-    })
-
-    it('captures token version when refresh starts', async () => {
-      setAccessToken('stale-access-token')
-      const versionAtRefreshStart = getTokenVersion()
-      refreshRequestMocks.refreshAccessToken.mockResolvedValueOnce('new-access-token')
-
-      const refreshResultPromise = getOrCreateRefreshPromise()
-
-      clearAccessToken()
-
-      await expect(refreshResultPromise).resolves.toEqual({
-        token: 'new-access-token',
-        version: versionAtRefreshStart,
-      })
-      expect(getTokenVersion()).not.toBe(versionAtRefreshStart)
+      await expect(getOrCreateRefreshPromise(getTokenVersion())).resolves.toBeNull()
     })
   })
 })

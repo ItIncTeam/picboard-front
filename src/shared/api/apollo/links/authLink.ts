@@ -1,18 +1,23 @@
-import { SetContextLink } from '@apollo/client/link/context'
+import { ApolloLink } from '@apollo/client/link'
 
-import { getAccessToken } from '@/shared/lib/auth'
+import { getAccessToken, getTokenVersion } from '@/shared/lib/auth'
 
-export const authLink = new SetContextLink((prevContext) => {
+export const authLink = new ApolloLink((operation, forward) => {
+  const context = operation.getContext()
   const accessToken = getAccessToken()
 
-  if (!accessToken) {
-    return prevContext
+  operation.setContext({
+    authSessionVersion: context.authSessionVersion ?? getTokenVersion(),
+  })
+
+  if (accessToken) {
+    operation.setContext({
+      headers: {
+        ...context.headers,
+        authorization: `Bearer ${accessToken}`,
+      },
+    })
   }
 
-  return {
-    headers: {
-      ...prevContext.headers,
-      authorization: `Bearer ${accessToken}`,
-    },
-  }
+  return forward(operation)
 })
