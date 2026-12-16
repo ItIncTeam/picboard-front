@@ -314,17 +314,24 @@ function ProfilePageContent({ initialData, userId }: ProfilePageProps) {
     if (requestId === null) return
 
     const requestUserId = userId
+    const queryOptions = {
+      query: profilePostsQuery,
+      variables: firstPageVariables(requestUserId),
+    }
+    const readCachedPage = () =>
+      apolloClient.readQuery<ProfilePostsQueryData, ProfilePostsQueryVariables>(queryOptions)
+    const cachedPageAtStart = readCachedPage()
 
     try {
       const response = await apolloClient.query<ProfilePostsQueryData, ProfilePostsQueryVariables>({
+        ...queryOptions,
         context: requestContext,
         errorPolicy: 'all',
         fetchPolicy: 'no-cache',
-        query: profilePostsQuery,
-        variables: firstPageVariables(requestUserId),
       })
 
-      if (requestIdRef.current !== requestId) {
+      // An edit or delete can update this page while the request is in flight.
+      if (requestIdRef.current !== requestId || readCachedPage() !== cachedPageAtStart) {
         return
       }
 
@@ -338,11 +345,10 @@ function ProfilePageContent({ initialData, userId }: ProfilePageProps) {
       }
 
       apolloClient.writeQuery({
+        ...queryOptions,
         data: {
           profilePosts: nextConnection,
         },
-        query: profilePostsQuery,
-        variables: firstPageVariables(requestUserId),
       })
 
       setProfilePostsRequestStatus({ status: 'ready', userId: requestUserId })
@@ -353,10 +359,7 @@ function ProfilePageContent({ initialData, userId }: ProfilePageProps) {
 
       if (initialData) return
 
-      const cached = apolloClient.readQuery<ProfilePostsQueryData, ProfilePostsQueryVariables>({
-        query: profilePostsQuery,
-        variables: firstPageVariables(requestUserId),
-      })
+      const cached = readCachedPage()
 
       setProfilePostsRequestStatus({
         status: isPostConnection(cached?.profilePosts) ? 'ready' : 'error',

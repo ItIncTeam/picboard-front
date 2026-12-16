@@ -44,7 +44,7 @@ export function ProfileSettingsPage() {
         saveDisabled={saveDisabled}
         countryOptions={countryOptions}
         cityOptionsByCountryValue={user.countryId ? { [user.countryId]: cityOptions } : {}}
-        locationDisabled
+        locationLookup
       />
     </>
   )

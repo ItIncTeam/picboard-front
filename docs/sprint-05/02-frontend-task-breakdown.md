@@ -1,11 +1,12 @@
 # Sprint 05: план frontend-задач
 
-Статус на 2026-11-14: **спринт PARTIAL**. Аудит ниже уточняет реализацию и backend-зависимости; DONE означает наличие кода, а не live-приёмку.
+Статус на 2026-12-16: **frontend реализован, production-приёмка частичная**. DONE означает
+наличие реализации. Остаток live-приёмки описан в [обзоре](./00-overview.md).
 
 Основные решения находятся в [Decision Log](./01-decisions.md). Здесь перечислены только задачи
 команды. Каждая рассчитана примерно на 1–2 рабочих дня и должна завершаться своими тестами.
 
-## Аудит dev на 2026-11-14
+## Исходный аудит dev на 2026-11-14
 
 Источники: frontend dev `75cf9ffdf94f98f4c1b8c4d63e24efb4f0a455d5` (база docs-ветки),
 backend dev `3b151ac96f1f1cd075a264eb63d30ef0a443f497`. GitHub API и код прочитаны;
@@ -17,39 +18,39 @@ backend dev `3b151ac96f1f1cd075a264eb63d30ef0a443f497`. GitHub API и код п�
 [#197](https://github.com/ItIncTeam/picboard-front/pull/197) merged 5 ноября.
 [#196](https://github.com/ItIncTeam/picboard-front/pull/196) **closed, not merged** 6 ноября.
 Единственный открытый frontend PR — [#192 Deploy](https://github.com/ItIncTeam/picboard-front/pull/192),
-`dev → main`; это не отдельная реализация Sprint 05. История merged #169–#197 сверена с текущим кодом.
+`dev → main`; это не отдельная реализация Sprint 05. История merged #169–#197 была сверена в исходном аудите.
 Backend #31/#32/#34 merged 11 ноября, #35 — 12 ноября. Production deploy не подтверждён.
 
 ### Статусы всех задач
 
-Строки D1.1–D1.6 ниже учитывают реализацию Public Profile SSR после аудита от 2026-11-14.
+Таблица обновлена по frontend `3e3292a` (#199–#208) и итоговому diff Sprint 05.
 
-| Задача | Статус  | Доказательство и остаток                                                                                                                                                                   |
-| ------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| D1.1   | DONE    | `views/profile-page/ProfileHeader.tsx`: props UI, counters, owner settings; #171/#174. ProfilePage использует эту шапку с counters «—».                                                    |
-| D1.2   | DONE    | `ProfilePage.tsx` → `PostGrid` с canonical href и returnTo; #172/#184.                                                                                                                     |
-| D1.3   | DONE    | #199/#200: aboutMe, анонимный no-store loader и InitialProfileData с User и первой страницей постов.                                                                                       |
-| D1.4   | DONE    | Серверный маршрут и metadata используют общий loader. ProfilePage сразу рендерит профиль и посты с counters «—». Подтверждённое отсутствие пользователя обрабатывает notFound().           |
-| D1.5   | DONE    | `ProfilePage.tsx` записывает валидные SSR props в Apollo и читает их из кэша после seed текущего baseline, без начального browser-запроса.                                                 |
-| D1.6   | DONE    | Пагинация и polling продолжаются после seed. Новый baseline сбрасывает историю и запрещает старым ответам менять UI или Apollo cache.                                                      |
-| D1.7   | DONE    | #194: currentUserApi и session CurrentUser/Me. Новый Me уже в backend dev (#31); production session flow не принят.                                                                        |
-| D1.8   | DONE    | #195: updateProfile no-cache и guarded synchronizer в session-management. Live сохранение не подтверждено.                                                                                 |
-| D2.1   | DONE    | #169: публичный `/posts/[postId]`, без protected boundary.                                                                                                                                 |
-| D2.2   | DONE    | #175: `views/post-details-page/api/loadInitialPost.ts`, getPostQueryData, baselineKey.                                                                                                     |
-| D2.3   | DONE    | #175: canonical route, cached loader/metadata, server rendering, ошибки и notFound.                                                                                                        |
-| D2.4   | DONE    | #181: `@modal/(.)posts/[postId]`, back/локальные ошибки.                                                                                                                                   |
-| D2.5   | DONE    | #184: PostCard/PublicPostCard/PublicPostsGrid canonical Links, отдельные carousel controls.                                                                                                |
-| D2.6   | DONE    | #186: `useSeedPostDetailsCache`, displayPost, edit/delete cache.                                                                                                                           |
-| D2.7   | DONE    | FRONT-177, #191: canonical Close/Delete fallback в профиль владельца.                                                                                                                      |
-| D2.8   | DONE    | FRONT-180: nullable author в общих типах/mapper/UI/metadata; author-related partial GraphQL responses для post/feed/profilePosts; fallback без ссылки автора.                              |
-| D3.1   | DONE    | #176/#197: `features/edit-profile/ui/EditProfileForm.tsx`, RHF/reset/submit/DocModal.                                                                                                      |
-| D3.2   | DONE    | #182/#193/#197: validation, UTC age, календарная DOB, DatePicker.                                                                                                                          |
-| D3.3   | PARTIAL | Props-зависимость Country → City есть; `ProfileSettingsPage.tsx` передаёт locationDisabled, справочник/поиск не подключены. Backend lookup уже merged #28.                                 |
-| D3.4   | DONE    | #185: `edit-profile-avatar/model/useAvatarDraft.ts`, MIME/10 MiB/preview/cleanup.                                                                                                          |
-| D3.5   | DONE    | #187: AvatarCropper + candidate/decode/квадратные координаты, без export/upload.                                                                                                           |
-| D3.6   | DONE    | #188: AvatarDeleteConfirm и injected OnDeleteAvatar, pending/retry. Production delete сюда не входит.                                                                                      |
-| D3.7   | DONE    | #197: settings, prefill, реальный submit, dirtyFields, errors/reset и guarded session sync реализованы. Lookup остаётся в D3.3, live-приёмка не подтверждена.                              |
-| D3.8   | PARTIAL | #203: export/upload/set/delete/sync; Settings wiring, сохранение crop, ошибки и sync-only retry реализованы. RHF сохраняется, смена сессии защищена. Live-приёмка/rollout не подтверждены. |
+| Задача | Статус | Доказательство и остаток                                                                                                                                                          |
+| ------ | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D1.1   | DONE   | `views/profile-page/ProfileHeader.tsx`: props UI, counters, owner settings; #171/#174. ProfilePage использует эту шапку с counters «—».                                           |
+| D1.2   | DONE   | `ProfilePage.tsx` → `PostGrid` с canonical href и returnTo; #172/#184.                                                                                                            |
+| D1.3   | DONE   | #199/#200: aboutMe, анонимный no-store loader и InitialProfileData с User и первой страницей постов.                                                                              |
+| D1.4   | DONE   | Серверный маршрут и metadata используют общий loader. ProfilePage сразу рендерит профиль и посты с counters «—». Подтверждённое отсутствие пользователя обрабатывает notFound().  |
+| D1.5   | DONE   | `ProfilePage.tsx` записывает валидные SSR props в Apollo и читает их из кэша после seed текущего baseline, без начального browser-запроса.                                        |
+| D1.6   | DONE   | Пагинация и polling продолжаются после seed. Новый baseline сбрасывает историю и запрещает старым ответам менять UI или Apollo cache.                                             |
+| D1.7   | DONE   | #194: currentUserApi и session CurrentUser/Me. Новый Me уже в backend dev (#31); production session flow не принят.                                                               |
+| D1.8   | DONE   | #195: updateProfile no-cache и guarded synchronizer в session-management. Live сохранение не подтверждено.                                                                        |
+| D2.1   | DONE   | #169: публичный `/posts/[postId]`, без protected boundary.                                                                                                                        |
+| D2.2   | DONE   | #175: `views/post-details-page/api/loadInitialPost.ts`, getPostQueryData, baselineKey.                                                                                            |
+| D2.3   | DONE   | #175: canonical route, cached loader/metadata, server rendering, ошибки и notFound.                                                                                               |
+| D2.4   | DONE   | #181: `@modal/(.)posts/[postId]`, back/локальные ошибки.                                                                                                                          |
+| D2.5   | DONE   | #184: PostCard/PublicPostCard/PublicPostsGrid canonical Links, отдельные carousel controls.                                                                                       |
+| D2.6   | DONE   | #186: `useSeedPostDetailsCache`, displayPost, edit/delete cache.                                                                                                                  |
+| D2.7   | DONE   | FRONT-177, #191: canonical Close/Delete fallback в профиль владельца.                                                                                                             |
+| D2.8   | DONE   | FRONT-180: nullable author в общих типах/mapper/UI/metadata; author-related partial GraphQL responses для post/feed/profilePosts; fallback без ссылки автора.                     |
+| D3.1   | DONE   | #176/#197: `features/edit-profile/ui/EditProfileForm.tsx`, RHF/reset/submit/DocModal.                                                                                             |
+| D3.2   | DONE   | #182/#193/#197: validation, UTC age, календарная DOB, DatePicker.                                                                                                                 |
+| D3.3   | DONE   | Country/City lookup в Edit Profile, кэш стран, поиск городов, сохранение ID/null и сброс City при смене Country. Live gateway подтвердил seed.                                    |
+| D3.4   | DONE   | #185: `edit-profile-avatar/model/useAvatarDraft.ts`, MIME/10 MiB/preview/cleanup.                                                                                                 |
+| D3.5   | DONE   | #187: AvatarCropper + candidate/decode/квадратные координаты, без export/upload.                                                                                                  |
+| D3.6   | DONE   | #188: AvatarDeleteConfirm и injected OnDeleteAvatar, pending/retry. Production delete сюда не входит.                                                                             |
+| D3.7   | DONE   | #197/#202: Me prefill, validation, submit по dirtyFields, RHF errors/reset и guarded session sync. Live save требует тестового владельца.                                         |
+| D3.8   | DONE   | #203/#205: export/upload/set/delete и Settings wiring. Продолжение синхронизации, блокировка параллельных сохранений и session guard. Live mutations требуют тестового владельца. |
 
 ### Что брать из #196
 
@@ -66,35 +67,18 @@ slice(0, 10) + Date. Backend #31 уже фиксирует YYYY-MM-DD; пере�
 текущий API/`views/settings-page`; #197 уже обрабатывает подтверждённые коды и stale session.
 Тесты #196 с plain object errors не копировать вместо реального CombinedGraphQLErrors.
 
-### Оставшаяся работа и следующие PR
+### Итоговая сверка
 
-P0 — сначала, P1 — после указанных зависимостей. Пути ниже закреплены за одним владельцем.
-Не создавать PR только ради загрузки разработчика: Posts уже реализованы.
+На 2026-12-16 frontend dev 3e3292a включает Public Profile SSR (#204), Avatar Settings (#205)
+и изоляцию Apollo/Me по сессии (#206/#208). #207 восстановил набор регрессий. D3.3 и защита
+от позднего polling после удаления поста вошли в финальный diff Sprint 05.
 
-| Разработчик | Следующий небольшой PR                                                                        | Файлы (исключительное владение)                                                                                                                                                    | Критерии готовности                                                                                                                                                                                                                                                                                                                            |
-| ----------- | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Семён       | P0: Public User aboutMe; затем D1.3 loader                                                    | `entities/user/api/usersApi.ts`, `views/profile-page/api/*`                                                                                                                        | Исправить selection/тип/чтение bio → aboutMe под backend dev; согласовать production rollout. Один anonymous no-store POST: User+posts, counters не запрашивать, UI «—», baselineKey; errors по решению 30.                                                                                                                                    |
-| Семён       | Интеграционная приёмка Public Profile                                                         | `views/profile-page/*`, `app/(app-shell)/(profile)/profile/[userId]/*`                                                                                                             | D1.3–D1.6 реализованы. Проверить SSR, Apollo continuation и пагинацию на целевом стенде.                                                                                                                                                                                                                                                       |
-| Никита      | P0: D2.8 nullable author/fallback/partial responses; затем приёмка D2.1–D2.7                  | `views/post-details-page/*`, `widgets/post-details-modal/*`, `entities/post/*`, существующие PublicPostCard/PublicPostsGrid                                                        | Типы, validator, UI/metadata и feed/profilePosts: author null допустим; author-related errors.path проверяются до cache/display. Не скрывать все errors через errorPolicy: all. Direct/modal/cache/edit/delete не переписывать.                                                                                                                |
-| Ксения      | P0: точечная validation/errors сверка #31; P1: D3.8 export/upload, set/replace, delete и sync | `features/edit-profile/model/editProfileErrors*`, `editProfileValues*`, `features/edit-profile-avatar/*`, `entities/user/api/currentUserApi.ts` и `current-user.ts`                | DATE_IN_FUTURE, календарные даты, минимум одна буква в имени, Country not found, пустой aboutMe → null; dirtyFields сохранить. Upload AVATAR по Save, READY до set. После set/delete перечитать Me с guarded sync; публичный User обновить отдельно. Не повторять D1.7/D1.8/D3.7. Изменение UI validation согласовать с Женей последовательно. |
-| Женя        | P0: D3.3 lookup API/async UI, затем wiring settings                                           | `entities/user/api/locationApi.ts` (предлагаемый), `features/edit-profile/ui/*`, `features/edit-profile/model/types.ts`, `features/edit-profile/index.ts`, `views/settings-page/*` | Backend #28/#31 merged: countries cache, cities debounce около 250 ms, loading/error/retry, reset City, защита от старых ответов, selected prefill вне поиска. Пара ID/null только при изменении локации. Avatar компоновать после готового API Ксении.                                                                                        |
-
-Ксения не меняет EditProfileForm/types/index и settings параллельно с Женей; Семён не меняет
-currentUserApi/session, а использует существующий synchronizer. Если понадобится изменение session,
-его делает Семён отдельным последовательным PR после API Ксении, без параллельного редактирования.
-Документы спринта синхронизирует Семён после merge. Все — aliases между модулями, relative внутри,
-route adapter в app, композиция в views, без feature-to-feature imports и API в widgets.
-
-**Можно реализовывать по backend dev:** Public User aboutMe, D1.3–D1.6 с counters «—»,
-D2.8, Country/City lookup и wiring, точечную сверку Edit Profile, Avatar pipeline и Me/User sync.
-Общий upload API Никита и Ксения меняют только последовательно по согласованной границе.
-Новый form mapper или coordinator Avatar+RHF не нужен.
-
-**Требует подтверждения:** production SHA/composed SDL, rollout/seed Country/City,
-live session/save, cursor/polling и Avatar flow; export-параметры/PUT headers и File.url nullability.
-Перечитывание Me перед Edit Profile submit — **OPEN UX decision**, не реализовано.
-Не включать fake success, нулевые counters, новые follow/likes/comments, refresh-token после
-смены username или новый Apollo Client. Правило updateProfile без refetch не относится к Avatar.
+Сверены Figma Public Profile, Public Post, General Information и Avatar, backend dev 5e501af
+и composed schema live gateway. В браузере прошли Public Profile SSR, hydration без повторной
+начальной загрузки, polling, модальный Post с возвратом в профиль, самостоятельный Post SSR
+и редирект без сессии из Settings. Справочники доступны из браузера: 250 стран, поиск Ber
+по Германии возвращает Berlin. Авторизованные мутации и переход на непустую вторую страницу
+требуют тестовой учётной записи и подходящих данных.
 
 ## Общие правила
 
@@ -117,16 +101,16 @@ live session/save, cursor/polling и Avatar flow; export-параметры/PUT 
 
 Backend dev уже содержит Me/updateProfile (#31), upload/set/delete Avatar (#27/#32/#34),
 nullable author (#35), Country/City (#28) и ordering/cursors. Не считать их отсутствующими API.
-Production rollout, миграции/seed и live-приёмка не подтверждены. Реальных counters нет;
+Live gateway отдаёт справочники и публичные данные. Авторизованные мутации требуют приёмки. Реальных counters нет;
 до их появления UI показывает «—», без фиктивных API/cache значений и блокировки Profile SSR.
 
 Контракт в [07-backend-contract.md](./07-backend-contract.md) — источник правды для D1.7/D1.8.
 Me/session sync, updateProfile API и settings submit уже реализованы (D1.7/D1.8/D3.7).
-Async lookup остаётся в D3.3; Avatar integration/sync реализованы в D3.8, live-приёмка ожидается. Эти готовые задачи не повторять.
+Lookup реализован в D3.3, Avatar integration/sync — в D3.8.
 
 User.avatar nullable; signed URL используется только для отображения, не как постоянный ID.
 В dev File.url имеет противоречащие decorators (`@Field()` и nullable ResolveField);
-точная nullability требует composed SDL. TTL 900 секунд — историческое наблюдение,
+composed SDL live gateway подтверждает String!. TTL 900 секунд — историческое наблюдение,
 не проверка текущего gateway; отдельный timer/refresh-manager не добавляется.
 
 Ошибки для неверного `first` или cursor желательно улучшить, но это не блокирует Profile SSR.
@@ -531,9 +515,10 @@ DatePicker открывается на выбранном или текущем 
 
 ### D3.3. Country → City
 
-**Статус:** реализована зависимость через `countryOptions` и `cityOptionsByCountryValue` props:
-смена Country очищает City, список берётся для текущей Country, а City выключен без доступных
-вариантов. Production lookup не подключён на frontend; backend dev реализован (#28).
+**Статус:** реализованы запросы справочников и их подключение в Settings. Список стран кэшируется
+в Apollo. Поиск городов использует текущую страну и debounce 250 мс. Поиск, ошибки и повтор
+загрузки сохраняют выбранное значение. Смена или очистка страны сбрасывает город, без страны
+City выключен. Страны и города backend #28 подтверждены запросами к live gateway.
 
 **Цель:** реализовать зависимые Select без временного набора production-данных.
 
@@ -621,7 +606,7 @@ bitmap.
 ### D3.7. Интеграция Edit Profile с backend
 
 **Статус:** IMPLEMENTED (#197): чтение/сохранение и submit UX подключены. Не повторять D3.7;
-async lookup остаётся в D3.3, точечная validation/errors сверка — в следующих PR. Backend #31
+async lookup реализован в D3.3, validation/errors сверены в #202. Backend #31
 merged в dev, production rollout и live-приёмка не подтверждены.
 
 `/settings/profile` → `views/settings-page` собирает session и EditProfileForm без feature-to-feature imports.
@@ -631,9 +616,8 @@ Submit сериализован; editable поля выключены до за�
 Optional поля опускаются по dirtyFields, очистка передаёт null; DOB — календарная YYYY-MM-DD,
 возраст сверяется с UTC-днём. GraphQL codes/field details попадают в RHF; USER_UNDER_13 даёт Privacy Policy.
 
-Frontend lookup API отсутствует (backend #28 уже merged): saved Country/City показаны read-only и не отправляются без изменений.
-Отдельно нужны countries(search), cities(countryId, search, limit), debounce и loading/error/clearing UX
-по [контракту](./07-backend-contract.md#7-prefill-формы-me). Production mocks и Avatar mutations не добавлены.
+D3.3 подключает справочники по [контракту](./07-backend-contract.md#7-prefill-формы-me).
+Выбранные ID отправляются в паре только при изменении локации.
 
 Проверки: mocked API/browser auth/cache/routes — 43 файла, 246 тестов; TypeScript, ESLint,
 Prettier и git diff --check. Select/Radix warning про style на Fragment воспроизведён на неизменённом dev:
@@ -665,7 +649,7 @@ export/upload/set; ошибки оставляют crop для повтора. `
 повторить только синхронизацию, без upload/set/delete. Пока sync ожидает повтора, новые изменения
 аватара заблокированы. Сохранение формы профиля независимо; её значения, dirtyFields и ошибки
 не сбрасываются. Session guard проверяет актуальность между этапами, новый sessionId сбрасывает
-только Avatar subtree; retry захватывает свежий synchronizer в пределах исходной сессии.
+Avatar subtree; retry захватывает свежий synchronizer в пределах исходной сессии.
 Retry перечитывает Me и Public User с `no-cache`, не записывая старый payload setProfilePhoto.
 Save Changes, Avatar save/delete и sync retry используют общую блокировку на время выполнения:
 операции не меняют session snapshot параллельно. В ожидании retry блокировка освобождается;
@@ -690,10 +674,10 @@ replace/delete не оптимистические; правила жизни si
 **Основные проверки:** ограничения export, upload/complete, attach, replace, delete/retry, URL для
 отображения, синхронизация cache/session и очистка object URL.
 
-## Текущий порядок завершения
+## Остаток приёмки
 
-Следовать таблице аудита выше. D1.1–D1.2, D1.7–D1.8, D2.1–D2.7, D3.1–D3.2 и D3.4–D3.7
-повторно не реализовывать; D3.3 завершить интеграцией lookup.
-Country/City и Avatar mutations не считать отсутствующим backend. D2.8 — совместимость с #35;
-D3.3 — оставшаяся интеграция; D3.8 требует live-приёмки. UI counters «—» не блокирует Profile SSR.
+Проверить авторизованное сохранение профиля и локации, Avatar и действия владельца поста
+на тестовой учётной записи. Проверить выдачу нескольких страниц на реальном профиле с данными.
+На dev регрессии пагинации и polling проверяют cursor/revision и защиту от восстановления
+удалённого поста поздним ответом polling.
 OPEN UX decision о Me перед submit и неподтверждённый production rollout не считать реализацией.

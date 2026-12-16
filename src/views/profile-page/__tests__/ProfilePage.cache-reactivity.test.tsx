@@ -526,6 +526,61 @@ describe('ProfilePage cache reactivity', () => {
     expect(view.container.querySelector('img[alt="page1-1.jpg"]')).toBeInstanceOf(HTMLImageElement)
   })
 
+  it('does not restore a deleted post from a poll that started before the deletion', async () => {
+    const interval = vi.spyOn(window, 'setInterval')
+    const beforeDelete = initialProfile('profile-user', 'initial', 'deleted-post')
+    const replacement = initialProfile('profile-user', 'next', 'replacement-post')
+    const pendingPoll = createDeferred<PostConnection>()
+    const firstPageRequest = vi
+      .fn<() => Promise<PostConnection>>()
+      .mockReturnValueOnce(pendingPoll.promise)
+      .mockResolvedValue(replacement.posts)
+    const client = new ApolloClient({
+      cache: new InMemoryCache(),
+      link: new ApolloLink(
+        () =>
+          new Observable((observer) => {
+            void firstPageRequest().then((profilePosts) => {
+              observer.next({ data: { profilePosts } })
+              observer.complete()
+            })
+          }),
+      ),
+    })
+    const container = document.createElement('div')
+    const root = createRoot(container)
+    document.body.append(container)
+    mountedRoots.push({ container, root })
+    renderBaseline(root, client, beforeDelete)
+    const poll = interval.mock.calls.findLast(([, delay]) => delay === 60_000)?.[0]
+    if (typeof poll !== 'function') throw new Error('Expected the profile poll timer.')
+
+    await act(async () => {
+      poll()
+    })
+    expect(firstPageRequest).toHaveBeenCalledTimes(1)
+
+    act(() => {
+      client.cache.evict({ id: 'PostEntity:deleted-post' })
+    })
+    await waitFor(() => expect(container.querySelectorAll('article')).toHaveLength(0))
+
+    await act(async () => {
+      pendingPoll.resolve(beforeDelete.posts)
+    })
+    expect(container.querySelectorAll('article')).toHaveLength(0)
+    expect(client.cache.extract()).not.toHaveProperty('PostEntity:deleted-post')
+
+    await act(async () => {
+      poll()
+    })
+    await waitFor(() =>
+      expect(container.querySelector('article a')?.getAttribute('href')).toContain(
+        '/posts/replacement-post',
+      ),
+    )
+  })
+
   it('does not write a stale loadMore page into history or cache after the first page changes', async () => {
     const stalePage = createDeferred<PostConnection>()
     const initialFirstPage = createConnection(

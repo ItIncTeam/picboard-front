@@ -2,14 +2,14 @@
 
 ## Статус
 
-**PARTIAL — актуализировано на 2026-11-14.** Frontend dev `75cf9ff`, backend dev `3b151ac`.
-#194/#195/#197 merged; #196 closed без merge. Полная таблица D1/D2/D3 и следующие PR
-для Семёна, Никиты, Ксении и Жени — в [плане задач](./02-frontend-task-breakdown.md#аудит-dev-на-2026-11-14).
+**Frontend реализован, production-приёмка частичная (2026-12-16).** База frontend
+`3e3292a`, backend dev `5e501af`. Состояние D1/D2/D3 и условия приёмки описаны в
+[плане задач](./02-frontend-task-breakdown.md).
 
 Готовы Public Post SSR/modal/cache/edit/delete, canonical Close/Delete fallback в профиль владельца
 (D2.7 — FRONT-177, #191), Profile UI/grid, Me/session sync,
-Edit Profile save wiring и локальные Avatar draft/crop/delete-confirm UI.
-Country/City остаются disabled в settings; Avatar не подключён к production pipeline.
+Edit Profile с Country/City и Avatar draft/crop/upload/replace/delete. Country/City используют
+backend ID; сохранение отправляет пару ID/null только при изменении локации.
 Public Profile рендерит профиль и первую страницу постов на сервере, используя один запрос для
 страницы и metadata. После hydration профиль заполняет существующий Apollo cache и продолжает
 пагинацию и polling. Новый baseline сбрасывает историю страниц.
@@ -19,7 +19,8 @@ setProfilePhoto #32, deleteProfilePhoto #34 и nullable Post.author #35.
 Public User и frontend используют aboutMe вместо удалённого bio.
 Nullable author/fallback/partial responses закрыты в D2.8 (FRONT-180).
 Counters недоступны: временно показывать «—», без блокировки Profile SSR.
-Ordering/cursors profilePosts реализованы. Production rollout и frontend live-приёмка не подтверждены.
+Ordering/cursors profilePosts реализованы. Live gateway подтвердил seed Country/City и чтение
+публичных профиля и поста. Для приёмки authenticated flows нужна тестовая учётная запись.
 Детали, источники и вопросы — в [контракте](./07-backend-contract.md).
 
 ## Цель
@@ -72,9 +73,10 @@ Ordering/cursors profilePosts реализованы. Production rollout и fron
 
 - Реальные `publicationsCount`, `followersCount` и `followingCount` — будущая интеграция;
   временное UI «—» позволяет завершать SSR без них.
-- Avatar: frontend pipeline и синхронизация, export-параметры и подтверждение rollout #27/#32/#34.
-- Подтверждение deploy/seed Country/City (код и формат уже доступны в backend dev).
-- Live-приёмка реализованной сортировки createdAt DESC, id DESC и cursor semantics `profilePosts`.
+- Live sign-in/refresh, сохранение Edit Profile и полный upload/replace/delete Avatar с тестовым
+  владельцем, включая проверку Me и Public User после записи.
+- Live-приёмка сортировки createdAt DESC, id DESC и cursor semantics `profilePosts` на профиле
+  с несколькими страницами постов.
 
 ### CLOSED: CRITICAL BACKEND / SECURITY
 
@@ -105,10 +107,7 @@ engagement controls. Наличие этих элементов в Figma не р
   [Layer Ownership](../layer-ownership.md), [App Router Roadmap](../app-router-roadmap.md) — общие
   правила проекта.
 
-## Следующий шаг
+## Критерий production GO
 
-Женя подключает Country/City; Ксения сверяет validation/errors #31 и подключает Avatar с отдельной
-синхронизацией Me/User. У Семёна реализованы D1.3–D1.6. Остаётся интеграционная приёмка профиля.
-Никита выполняет отдельную задачу nullable author/fallback/partial responses и принимает готовый Post flow.
-Перечитывание Me перед Edit Profile submit остаётся OPEN UX decision.
-Файлы, зависимости и критерии небольших PR закреплены в основном плане задач.
+Закрыть оставшиеся live-сценарии с тестовой учётной записью и данными для второй страницы.
+Перечитывание Me перед Edit Profile submit остаётся открытым продуктовым решением.

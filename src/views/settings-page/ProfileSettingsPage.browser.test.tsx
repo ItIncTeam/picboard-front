@@ -1,4 +1,5 @@
 import type { ApolloLink } from '@apollo/client/core'
+import { page } from 'vitest/browser'
 import { act, useEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -502,7 +503,7 @@ describe('Edit Profile settings integration', () => {
     expect(container.textContent).toContain('Berlin')
     container
       .querySelectorAll('[role="combobox"]')
-      .forEach((select) => expect(select).toBeDisabled())
+      .forEach((select) => expect(select).toBeEnabled())
     const updated = { ...user, username: 'saved_name', firstName: 'Anna-Maria', aboutMe: null }
     api.request.mockResolvedValueOnce({ data: { updateProfile: updated } })
     await changeInput(username(), 'updated!name')
@@ -530,6 +531,72 @@ describe('Edit Profile settings integration', () => {
     expect(api.getMe).toHaveBeenCalledTimes(1)
     expect(api.refreshToken).toHaveBeenCalledTimes(1)
     expect(getAccessToken()).toBe('existing-token')
+  })
+
+  it('loads live-shaped location options, keeps the selected city while searching, and clears both IDs', async () => {
+    api.request.mockImplementation(async (operation: ApolloLink.Operation) => {
+      switch (operation.operationName) {
+        case 'ProfileCountries':
+          return {
+            data: {
+              countries: [
+                { id: 'country-id', name: 'Germany', nameRu: null },
+                { id: 'other-country', name: 'France', nameRu: null },
+              ],
+            },
+          }
+        case 'ProfileCities':
+          return {
+            data: {
+              cities: operation.variables.search
+                ? []
+                : [{ id: 'other-city', name: 'Paris', nameRu: null }],
+            },
+          }
+        case 'UpdateProfile':
+          return {
+            data: {
+              updateProfile: { ...user, countryId: null, cityId: null, country: null, city: null },
+            },
+          }
+      }
+      throw new Error('Unexpected operation.')
+    })
+    await render()
+
+    const country = page.getByRole('combobox', { name: 'Select your country' })
+    const city = page.getByRole('combobox', { name: 'Select your city' })
+    await act(() => country.click())
+    await act(() => page.getByRole('option', { name: 'France' }).click())
+    await expect.element(city).toHaveTextContent('No city')
+    await act(() => city.click())
+    await act(() => page.getByRole('option', { name: 'Paris' }).click())
+
+    const search = page.getByRole('searchbox', { name: 'Search cities' })
+    await act(() => search.fill('Absent'))
+    await expect.element(page.getByText('No cities found.')).toBeVisible()
+    await expect.element(city).toHaveTextContent('Paris')
+    expect(api.request.mock.calls.at(-1)?.[0].variables).toEqual({
+      countryId: 'other-country',
+      search: 'Absent',
+      limit: 20,
+    })
+
+    await act(() => country.click())
+    await act(() => page.getByRole('option', { name: 'No country' }).click())
+    await expect.element(city).toBeDisabled()
+    await submit()
+    await waitFor(() => {
+      expect(api.request.mock.calls.at(-1)?.[0].variables.input).toMatchObject({
+        countryId: null,
+        cityId: null,
+      })
+    })
+    expect(
+      api.request.mock.calls.filter(
+        ([operation]) => operation.operationName === 'ProfileCountries',
+      ),
+    ).toHaveLength(1)
   })
 
   it('ignores overlapping submissions while one mutation is in flight', async () => {
