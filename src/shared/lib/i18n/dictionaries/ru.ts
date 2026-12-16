@@ -414,7 +414,6 @@ export const ru = {
   },
   routePlaceholder: {
     eyebrow: 'Заглушка маршрута',
-    fallbackEyebrow: 'Fallback маршрута',
     figmaNode: 'Узел Figma:',
     relatedRoutes: 'Связанные маршруты',
     protectedDescription: 'Защищенный маршрут приложения из раздела WebApp / UI в Figma.',

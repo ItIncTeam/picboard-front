@@ -412,7 +412,6 @@ export const en = {
   },
   routePlaceholder: {
     eyebrow: 'Route stub',
-    fallbackEyebrow: 'Route fallback',
     figmaNode: 'Figma node:',
     relatedRoutes: 'Related routes',
     protectedDescription: 'Protected application route from the WebApp / UI Figma section.',
