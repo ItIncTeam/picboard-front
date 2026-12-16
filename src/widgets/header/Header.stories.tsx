@@ -7,9 +7,12 @@ import type { SessionContextValue } from '@/features/auth/session-management/mod
 import { Header } from './Header'
 
 const sessionContextValue: SessionContextValue = {
+  sessionId: 0,
+  createSessionGuard: () => () => false,
   status: 'authenticated',
   user: null,
   authenticateWithCurrentToken: async () => {},
+  createCurrentUserSynchronizer: () => () => false,
   isAuthenticated: true,
   isBootstrapping: false,
   logout: async () => {},

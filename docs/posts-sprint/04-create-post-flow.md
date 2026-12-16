@@ -6,6 +6,9 @@ Create Post должен работать в двух shell:
 - fallback page: `app/(app-shell)/(protected)/(main)/posts/create/page.tsx`.
 
 Оба shell должны использовать один и тот же `CreatePostFlow` из `features/create-post`.
+При прямом открытии или перезагрузке `/posts/create` мастер отображается в области контента
+приложения. Закрытие и успешная публикация в обоих вариантах, а также `Discard` в модальном
+окне возвращают на безопасный внутренний `returnTo` либо на `/main`.
 
 Figma review for this flow: [Create Post Figma Review](./06-figma-review.md).
 
@@ -379,12 +382,15 @@ Backend create integration is implemented in the current Create Post flow:
 - use `completeUpload.retryable` rather than parsing `failedReason` to decide whether a failed file
   can retry;
 - call `createPost` only after every selected file is `READY`;
+- show indeterminate upload status while preparing the files and publishing status during the
+  mutation. Block duplicate submissions at both stages. An error keeps the draft available for retry;
 - after successful `createPost`, evict `ROOT_QUERY.feed` and the owner's first Profile page,
   refetch affected active Apollo Feed/Profile queries and invalidate Public Home through fixed-path
   `revalidatePath('/')`;
 - run Feed synchronization and Public Home invalidation as isolated background work that cannot
   turn an already successful create into a publish error;
-- reset and close through the current modal/page shell after successful `createPost`.
+- show the success toast, reset and close through the current modal/page shell after successful
+  `createPost`.
 
 Do not add GraphQL Upload, binary upload through GraphQL, order-based descriptor mapping, display
 usage of `uploadUrl` for display or fake GraphQL operations.

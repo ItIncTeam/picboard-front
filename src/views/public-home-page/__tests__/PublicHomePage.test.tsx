@@ -201,7 +201,9 @@ describe('PublicHomeContent', () => {
     expect(view.container.scrollWidth).toBeLessThanOrEqual(view.container.clientWidth)
 
     const responsiveCard = view.container.querySelector<HTMLElement>('[data-post-id="responsive"]')
-    const carousel = responsiveCard?.querySelector('img')?.parentElement
+    const carousel = responsiveCard?.querySelector('[data-fit="cover"]')
+    expect(carousel).toBeInstanceOf(HTMLDivElement)
+
     const previousButton = carousel?.querySelector<HTMLElement>(
       '[aria-label="Show previous image"]',
     )

@@ -6,11 +6,17 @@ import { ErrorLink } from '@apollo/client/link/error'
 import {
   clearAccessToken,
   getAccessToken,
+  getTokenVersion,
   notifyAuthSessionExpired,
   setAccessToken,
 } from '@/shared/lib/auth'
 
-import { getOrCreateRefreshPromise, isRefreshEligible, markRetried } from './authRefreshQueue'
+import {
+  getOrCreateRefreshPromise,
+  hasAlreadyRetried,
+  isRefreshEligible,
+  markRetried,
+} from './authRefreshQueue'
 
 const authErrorCodes = new Set(['UNAUTHENTICATED', 'FORBIDDEN'])
 const refreshableAuthErrorCodes = new Set(['UNAUTHENTICATED'])
@@ -65,7 +71,8 @@ const hasRefreshableAuthError = (error: unknown): boolean => {
 }
 
 export const errorLink = new ErrorLink(({ error, forward, operation }) => {
-  if (!hasAuthError(error)) {
+  const version = getTokenVersion()
+  if (operation.getContext().authSessionVersion !== version || !hasAuthError(error)) {
     return
   }
 
@@ -76,27 +83,24 @@ export const errorLink = new ErrorLink(({ error, forward, operation }) => {
       let retrySubscription: { unsubscribe: () => void } | null = null
       let isActive = true
 
-      void getOrCreateRefreshPromise().then((refreshResult) => {
-        if (!isActive) {
+      void getOrCreateRefreshPromise(version).then((token) => {
+        if (!isActive || hasAlreadyRetried(operation)) {
           return
         }
 
-        if (refreshResult) {
-          const didStoreToken = setAccessToken(refreshResult.token, refreshResult.version)
-
-          if (!didStoreToken) {
-            observer.error(error)
-
-            return
-          }
-
-          markRetried(operation)
-          retrySubscription = forward(operation).subscribe(observer)
-
+        if (getTokenVersion() !== version) {
+          observer.error(error)
           return
         }
 
-        invalidateAuthSession()
+        if (!token) {
+          invalidateAuthSession()
+          observer.error(error)
+          return
+        }
+
+        setAccessToken(token, version)
+        markRetried(operation)
         retrySubscription = forward(operation).subscribe(observer)
       })
 

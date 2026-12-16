@@ -12,6 +12,7 @@ import {
   type ImageFilter,
 } from '@/features/create-post'
 import { I18nProvider } from '@/shared/lib/i18n'
+import { ToastProvider } from '@/shared/ui/toast'
 
 import { CreatePostFlow, type CreatePostFlowHandle } from '../CreatePostFlow'
 
@@ -55,6 +56,7 @@ type PublicationStepBoundaryProps = {
   caption: string
   images: CreatePostImage[]
   isPublishing: boolean
+  isUploadingForPublish: boolean
   onCaptionChange: (caption: string) => void
   onReplaceUpload: (imageId: string) => void
   onRetryUpload: (imageId: string) => Promise<void> | void
@@ -297,7 +299,11 @@ function renderCreatePostFlow({
         onPublishAction={onPublishAction}
       />
     )
-    const tree = <I18nProvider>{flow}</I18nProvider>
+    const tree = (
+      <I18nProvider>
+        <ToastProvider>{flow}</ToastProvider>
+      </I18nProvider>
+    )
 
     root.render(strictMode ? <StrictMode>{tree}</StrictMode> : tree)
   })
@@ -1578,6 +1584,7 @@ describe('CreatePostFlow', () => {
 
   it('locks the visible caption snapshot and duplicate publish while publishing', async () => {
     const uploadReady = createDeferred<string[]>()
+    const createReady = createDeferred<{ id: string; ownerId: string }>()
     const image = createExportedImage()
     const initialState = createState({
       activeImageId: image.id,
@@ -1587,14 +1594,19 @@ describe('CreatePostFlow', () => {
     })
 
     publishMocks.uploadCreatePostImages.mockReturnValueOnce(uploadReady.promise)
-    publishMocks.createPost.mockResolvedValueOnce({})
+    publishMocks.createPost.mockReturnValueOnce(createReady.promise)
 
     const view = renderCreatePostFlow({ initialState })
     mountedRoots.push(view)
 
-    await clickButtonAndFlush(getButton(view.container, 'Publish'))
+    act(() => {
+      const publish = getButton(view.container, 'Publish')
+      publish.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      publish.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
 
     expect(stepBoundaries.publication?.isPublishing).toBe(true)
+    expect(stepBoundaries.publication?.isUploadingForPublish).toBe(true)
 
     act(() => stepBoundaries.publication?.onCaptionChange('Late caption'))
 
@@ -1618,6 +1630,12 @@ describe('CreatePostFlow', () => {
       description: 'Visible caption',
       fileIds: ['file-1'],
     })
+    expect(stepBoundaries.publication?.isPublishing).toBe(true)
+    expect(stepBoundaries.publication?.isUploadingForPublish).toBe(false)
+    expect(view.container.textContent).not.toContain('Post published.')
+
+    await act(async () => createReady.resolve({ id: 'post-1', ownerId: 'owner' }))
+    expect(view.container.textContent).toContain('Post published.')
   })
 
   it('does not create a post when a deferred upload resolves after Discard', async () => {
@@ -1966,6 +1984,7 @@ describe('CreatePostFlow', () => {
     expect(stepBoundaries.publication?.isPublishing).toBe(false)
     expect(publishMocks.synchronizeCreatedPost).not.toHaveBeenCalled()
     expect(onCloseAction).not.toHaveBeenCalled()
+    expect(view.container.textContent).not.toContain('Post published.')
   })
 
   it('shows publish error when default publish fails', async () => {

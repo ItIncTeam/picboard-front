@@ -14,18 +14,20 @@ export type DeletePostTriggerProps = {
 }
 
 export type DeletePostFlowProps = {
+  ownerId?: string
   postId: string
   returnTo?: string | null
   children?: (props: DeletePostTriggerProps) => ReactNode
   deletePostAction?: DeletePostAction
   onDeletedAction?: () => void | Promise<void>
-  synchronizePostDeletionAction?: (postId: string) => Promise<void>
+  synchronizePostDeletionAction?: (postId: string, ownerId?: string) => Promise<void>
 }
 
 export function DeletePostFlow({
   children,
   deletePostAction,
   onDeletedAction,
+  ownerId,
   postId,
   returnTo,
   synchronizePostDeletionAction = synchronizeDeletedPost,
@@ -44,7 +46,9 @@ export function DeletePostFlow({
   const handleDeleted = async () => {
     setIsConfirmOpen(false)
 
-    await Promise.allSettled([Promise.resolve().then(() => synchronizePostDeletionAction(postId))])
+    await Promise.allSettled([
+      Promise.resolve().then(() => synchronizePostDeletionAction(postId, ownerId)),
+    ])
 
     if (onDeletedAction) {
       await Promise.allSettled([Promise.resolve().then(() => onDeletedAction())])

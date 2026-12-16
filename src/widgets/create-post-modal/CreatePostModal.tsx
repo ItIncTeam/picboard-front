@@ -5,9 +5,9 @@ import { useRef } from 'react'
 
 import { CreatePostFlow, type CreatePostFlowHandle } from '@/features/create-post/ui/CreatePostFlow'
 import { useI18n } from '@/shared/lib/i18n'
+import { getSafeCreatePostReturnTo } from '@/shared/lib/router/createPostReturnTo'
 import { Modal } from '@/shared/ui/modal'
 
-import { getSafeCreatePostReturnTo } from './lib/createPostReturnTo'
 import styles from './create-post-modal.module.css'
 
 export function CreatePostModal() {

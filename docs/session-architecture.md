@@ -145,6 +145,11 @@ Invalid credentials are normalized in the sign-in form to:
 Incorrect email or password
 ```
 
+## Profile Update Synchronization (FRONT-178 / D1.8)
+
+See [profile update synchronization](./auth/auth-session-architecture.md#profile-update-synchronization-front-178--d18)
+for the API, capture-before-mutation rule, and stale-callback guards.
+
 ## Auth Error Refresh And Invalidation
 
 Apollo `errorLink` handles:
@@ -167,11 +172,12 @@ setAccessToken(new accessToken)
 retry original operation once
 ```
 
-Concurrent `401` responses share one in-flight refresh promise. Refresh is skipped for anonymous
-requests, `SignIn`, `Logout`, `RefreshToken`, already retried operations, and `403` / `FORBIDDEN`
-errors.
+Apollo captures the session generation when it first sends an operation. Concurrent `401` responses
+share one in-flight refresh per generation. Refresh is skipped for anonymous requests, `SignIn`,
+`Logout`, `RefreshToken`, already retried operations, and `403` / `FORBIDDEN` errors.
 
-Refresh failure falls back to invalidation:
+If refresh fails in the current session, queued operations end with their original auth errors and
+the session is invalidated once:
 
 ```txt
 refreshToken fails or returns no accessToken
@@ -188,8 +194,9 @@ anonymous
 The shared event channel lives in `shared/lib/auth`. Apollo does not import `SessionProvider`,
 `useSession`, or any feature/session-management module.
 
-`accessTokenStore` keeps a token version counter. Clearing/replacing the token invalidates stale
-in-flight refreshes, so logout cannot be undone by a late refresh response.
+`accessTokenStore` uses its version counter as the session generation. Clearing the token or signing
+in advances the generation. Refreshing an access token within the session preserves it. Late auth
+errors and refresh results from a previous generation have no effect on the current session.
 
 ## Protected Routes
 
@@ -216,7 +223,7 @@ rendered by protected headers.
 
 Sequence:
 
-1. Call `logout`.
+1. Advance the session generation and call `logout` with the current access token.
 2. Clear the in-memory `accessToken`.
 3. Clear frontend session state.
 4. Redirect the user to `/auth/sign-in`.

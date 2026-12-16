@@ -114,6 +114,13 @@ anonymous
 The session flow also has a stale request guard: older bootstrap results cannot overwrite newer
 session transitions, such as a user signing in while bootstrap is still in flight.
 
+## Me Request Isolation
+
+`getMe` disables Apollo query deduplication for Me and reads with `no-cache`. A sign-in sends
+its own request even while a previous session's Me is pending. The session provider writes Me
+to the cache after checking its request ID, the token generation, and whether it is still mounted.
+Avatar synchronization uses the same read and applies its own session guard before writing Me.
+
 ## Sign In Session Sync
 
 Sign-in does not call `refreshToken`.
@@ -142,6 +149,40 @@ Invalid credentials are normalized in the sign-in form to:
 Incorrect email or password
 ```
 
+## Profile Update Synchronization (FRONT-178 / D1.8)
+
+The `entities/user/current-user` API owns Me and `updateProfile(input)`; session API re-exports
+remain compatible. A client view composes these with the form's injected `onSubmitAction`.
+The settings profile view now composes this API with EditProfileForm (Sprint 05 D3.7).
+
+**Capture a fresh callback before starting each mutation:**
+
+```ts
+const synchronize = createCurrentUserSynchronizer()
+const user = await updateProfile(input)
+const applied = synchronize(user)
+```
+
+`updateProfile` uses `no-cache` and `errorPolicy: 'none'`, so failed or late responses cannot
+normalize into Me automatically. The callback returns `false` without writes for an anonymous,
+pending, changed, or unmounted session, a replaced/cleared token, or a different user ID.
+Accepted results replace Me cache and session user, preserving backend nulls and the access token,
+without extra requests. Replacing the session snapshot invalidates older callbacks and replays.
+The snapshot includes its completed request ID, so callbacks created during pending logout or
+session restore are also rejected. Existing auth-error refresh/invalidation policy is unchanged.
+
+Avatar settings also capture `createSessionGuard()` before export/upload or delete. This guard
+checks the session request ID and token version between asynchronous stages, including before
+complete/retry/set requests. It remains valid across profile-only updates, unlike a synchronizer
+bound to a specific user snapshot. A sync retry captures a fresh synchronizer only while the
+original session guard remains valid. `sessionId` identifies the committed session request;
+settings key the Avatar subtree by user ID and sessionId to discard drafts and pending operations
+on a new login/restore, while ordinary Avatar synchronization leaves the profile form mounted.
+The settings view coordinates profile saves and Avatar save/delete/sync retries with one exclusive
+save lock, acquired before capturing a synchronizer. Pending sync receipts do not hold the lock.
+A completion from an old session cannot release a newer operation's lock. Sync retries refetch
+both Me and Public User instead of replaying the initial set mutation's public profile fields.
+
 ## Auth Error Refresh And Invalidation
 
 Apollo `errorLink` handles:
@@ -164,8 +205,9 @@ setAccessToken(new accessToken)
 retry original operation once
 ```
 
-Concurrent `401` responses share one in-flight refresh promise. Only one `refreshToken` request is
-sent; queued operations retry after the same refresh result resolves.
+Apollo captures the session generation when it attaches authorization to the initial request.
+Concurrent `401` responses from that generation share one in-flight refresh. Each queued operation
+can retry once after a successful refresh while its original generation is still current.
 
 Refresh is skipped for:
 
@@ -176,7 +218,8 @@ Refresh is skipped for:
 - operations already retried once;
 - `403` / `FORBIDDEN` errors.
 
-Refresh failure falls back to the existing invalidation flow:
+If refresh fails in the current session, the queued operations end with their original auth
+errors and the session is invalidated once:
 
 ```txt
 refreshToken fails or returns no accessToken
@@ -193,10 +236,10 @@ anonymous
 The shared event channel lives in `shared/lib/auth`. Apollo does not import `SessionProvider`,
 `useSession`, or any feature/session-management module.
 
-`accessTokenStore` keeps a token version counter. Clearing the token increments the version, and
-refresh-on-401 captures the version before calling `refreshToken`. If logout or another session
-transition clears/replaces the token while refresh is in flight, the stale refresh result is
-discarded and the original operation is not retried.
+`accessTokenStore` uses its version counter as the session generation. Sign-in, including signing
+in again to the same account, and clearing the token advance the generation. An access token refresh
+within the session preserves it. After a session change, late auth errors and refresh results from
+the previous generation cannot start a refresh, retry an operation, or invalidate the current session.
 
 ## Protected Routes
 
@@ -222,7 +265,7 @@ Logout is implemented.
 
 Current sequence:
 
-1. Call `logout`.
+1. Advance the session generation and call `logout` with the current access token.
 2. Clear the in-memory `accessToken`.
 3. Clear frontend session state.
 4. Move session state to `anonymous`.
