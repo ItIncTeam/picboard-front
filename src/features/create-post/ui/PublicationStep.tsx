@@ -18,6 +18,7 @@ export type PublicationStepProps = {
   caption: string
   images: CreatePostImage[]
   isPublishing: boolean
+  isUploadingForPublish?: boolean
   onCaptionChange: (caption: string) => void
   onReplaceUpload: (imageId: string) => void
   onRetryUpload: (imageId: string) => void
@@ -73,6 +74,7 @@ export function PublicationStep({
   caption,
   images,
   isPublishing,
+  isUploadingForPublish = false,
   onCaptionChange,
   onReplaceUpload,
   onRetryUpload,
@@ -88,7 +90,8 @@ export function PublicationStep({
   const hasUploadError = failedImages.length > 0
   const isCaptionOverLimit = caption.length > CREATE_POST_CAPTION_MAX_LENGTH
   const captionMaxLengthError = `${t.createPost.publication.maxCharactersPrefix} ${CREATE_POST_CAPTION_MAX_LENGTH}`
-  const isUploading = images.some((image) => image.upload?.status === 'uploading')
+  const isUploading =
+    isUploadingForPublish || images.some((image) => image.upload?.status === 'uploading')
   const showProgress = isPublishing || isUploading
 
   const handlePrevImage = () => {
@@ -195,11 +198,11 @@ export function PublicationStep({
 
         <div className={styles.detailsPane}>
           {showProgress && (
-            <div className={styles.progress} aria-live="polite">
+            <div className={styles.progress} role="status">
               <Text as="p" className={styles.progressText} size="sm">
-                {isPublishing
-                  ? t.createPost.publication.publishing
-                  : t.createPost.publication.uploading}
+                {isUploading
+                  ? t.createPost.publication.uploading
+                  : t.createPost.publication.publishing}
               </Text>
               <div className={styles.progressTrack} aria-hidden>
                 <span className={styles.progressIndicator} />

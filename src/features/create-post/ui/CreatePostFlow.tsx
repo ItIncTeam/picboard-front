@@ -6,6 +6,7 @@ import { useCallback, useEffect, useImperativeHandle, useReducer, useRef, useSta
 
 import { ArrowBackIcon, Close } from '@/shared/assets'
 import { useI18n } from '@/shared/lib/i18n'
+import { useToast } from '@/shared/lib/toast'
 import { Button } from '@/shared/ui/button'
 import { IconButton } from '@/shared/ui/icon-button'
 import { Text, Title } from '@/shared/ui/typography'
@@ -60,9 +61,11 @@ export function CreatePostFlow({
   onPublishAction,
 }: CreatePostFlowProps) {
   const { t } = useI18n()
+  const toast = useToast()
   const [state, dispatch] = useReducer(createPostReducer, initialState)
   const [isCloseConfirmOpen, setIsCloseConfirmOpen] = useState(false)
   const [publishError, setPublishError] = useState<string | null>(null)
+  const [isUploadingForPublish, setIsUploadingForPublish] = useState(false)
   const [cropExportError, setCropExportError] = useState<string | null>(null)
   const [isCropExporting, setIsCropExporting] = useState(false)
   const [isFilterExporting, setIsFilterExporting] = useState(false)
@@ -71,6 +74,7 @@ export function CreatePostFlow({
   const filterExportingRef = useRef(false)
   const cropExportRequestIdRef = useRef(0)
   const publishRequestIdRef = useRef(0)
+  const publishPhaseRef = useRef<'upload' | 'create' | null>(null)
   const mountedRef = useRef(false)
 
   useCreatePostPreviewUrlCleanup(state.images)
@@ -259,16 +263,25 @@ export function CreatePostFlow({
   }
 
   const runPublish = async (retryImageId?: string) => {
-    if (!canPublish || state.isPublishing) {
+    if (!canPublish || state.isPublishing || publishPhaseRef.current) {
       return
     }
 
+    publishPhaseRef.current = onPublishAction ? 'create' : 'upload'
+    setIsUploadingForPublish(
+      !onPublishAction && state.images.some((image) => image.upload?.status !== 'ready'),
+    )
     setPublishError(null)
     dispatch({ type: 'setPublishing', isPublishing: true })
     const requestId = publishRequestIdRef.current + 1
     publishRequestIdRef.current = requestId
 
     const isRequestCurrent = () => mountedRef.current && publishRequestIdRef.current === requestId
+    const finishPublish = () => {
+      publishPhaseRef.current = null
+      setIsUploadingForPublish(false)
+      dispatch({ type: 'setPublishing', isPublishing: false })
+    }
 
     if (onPublishAction) {
       try {
@@ -281,7 +294,7 @@ export function CreatePostFlow({
         }
       } finally {
         if (isRequestCurrent()) {
-          dispatch({ type: 'setPublishing', isPublishing: false })
+          finishPublish()
         }
       }
 
@@ -299,12 +312,16 @@ export function CreatePostFlow({
       }
 
       if (fileIds.length !== state.images.length) {
-        dispatch({ type: 'setPublishing', isPublishing: false })
+        setPublishError(t.createPost.errors.uploadIncomplete)
+        finishPublish()
 
         return
       }
 
       const description = state.caption.trim() || undefined
+      publishPhaseRef.current = 'create'
+      setIsUploadingForPublish(false)
+      setIsCloseConfirmOpen(false)
       const createdPost = await createPost({ description, fileIds })
 
       if (!isRequestCurrent()) {
@@ -319,13 +336,15 @@ export function CreatePostFlow({
       }
 
       setPublishError(error instanceof Error ? error.message : t.createPost.errors.publishFailed)
-      dispatch({ type: 'setPublishing', isPublishing: false })
+      finishPublish()
 
       return
     }
 
     const synchronization = synchronizeCreatedPost(createdPostId, createdPostOwnerId)
 
+    finishPublish()
+    toast.success(t.createPost.publication.published)
     dispatch({ type: 'reset' })
     onCloseAction?.()
 
@@ -351,6 +370,7 @@ export function CreatePostFlow({
   }
 
   const handleClose = () => {
+    if (publishPhaseRef.current === 'create') return
     if (cropExportingRef.current) {
       invalidateCropExport()
     }
@@ -364,8 +384,11 @@ export function CreatePostFlow({
   }
 
   const handleDiscard = () => {
+    if (publishPhaseRef.current === 'create') return
     invalidateCropExport()
     publishRequestIdRef.current += 1
+    publishPhaseRef.current = null
+    setIsUploadingForPublish(false)
     dispatch({ type: 'reset' })
     onCloseAction?.()
   }
@@ -383,6 +406,7 @@ export function CreatePostFlow({
           isFirstStep={isFirstStep}
           isLastStep={isLastStep}
           isPublishing={state.isPublishing}
+          isUploadingForPublish={isUploadingForPublish}
           isCropExporting={isCropExporting}
           isFilterExporting={isFilterExporting}
           isCropStep={isCropStep}
@@ -398,6 +422,7 @@ export function CreatePostFlow({
           activeImage={activeImage}
           cropStepRef={cropStepRef}
           isCropExporting={isCropExporting}
+          isUploadingForPublish={isUploadingForPublish}
           onAddImages={handleAddImages}
           onAspectRatioChange={handleAspectRatioChange}
           onCaptionChange={handleCaptionChange}
@@ -462,6 +487,7 @@ type WizardHeaderProps = {
   isFirstStep: boolean
   isLastStep: boolean
   isPublishing: boolean
+  isUploadingForPublish: boolean
   isCropExporting: boolean
   isFilterExporting: boolean
   isCropStep: boolean
@@ -477,6 +503,7 @@ function WizardHeader({
   isFirstStep,
   isLastStep,
   isPublishing,
+  isUploadingForPublish,
   isCropExporting,
   isFilterExporting,
   isCropStep,
@@ -513,7 +540,11 @@ function WizardHeader({
             className={styles.headerAction}
             disabled={!canPublish || isPublishing}
             loading={isPublishing}
-            loadingText={t.createPost.actions.publishing}
+            loadingText={
+              isUploadingForPublish
+                ? t.createPost.publication.uploading
+                : t.createPost.actions.publishing
+            }
             onClick={onPublish}
             type="button"
             variant="textButton"
@@ -537,6 +568,7 @@ function WizardHeader({
 }
 
 type RenderStepArgs = {
+  isUploadingForPublish: boolean
   activeImage: CreatePostImage | null
   cropStepRef: RefObject<CropStepHandle | null>
   isCropExporting: boolean
@@ -558,6 +590,7 @@ function StepContent({
   activeImage,
   cropStepRef,
   isCropExporting,
+  isUploadingForPublish,
   onAddImages,
   onAspectRatioChange,
   onCaptionChange,
@@ -617,6 +650,7 @@ function StepContent({
           caption={state.caption}
           images={state.images}
           isPublishing={state.isPublishing}
+          isUploadingForPublish={isUploadingForPublish}
           onCaptionChange={onCaptionChange}
           onReplaceUpload={onReplaceUpload}
           onRetryUpload={onRetryUpload}

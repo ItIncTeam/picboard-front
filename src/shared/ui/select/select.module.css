@@ -1,6 +1,10 @@
+.select,
+.select__content {
+  --select-height: 36px;
+}
+
 .select {
   --select-width: 100%;
-  --select-height: 36px;
   --select-icon-size: 24px;
 
   display: flex;
@@ -254,9 +258,14 @@
 
 .select__viewport {
   --select-viewport-max-rows: 6;
+  --select-viewport-max-height: calc(var(--select-height) * var(--select-viewport-max-rows));
 
   overflow: hidden auto;
-  max-height: calc(var(--select-height) * var(--select-viewport-max-rows));
+  overscroll-behavior: contain;
+  max-height: min(
+    var(--select-viewport-max-height),
+    var(--radix-select-content-available-height, var(--select-viewport-max-height))
+  );
   padding: 0;
 }
 

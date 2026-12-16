@@ -21,6 +21,11 @@ import {
 import { I18nProvider } from '@/shared/lib/i18n'
 import { ProfileSettingsPage } from './ProfileSettingsPage'
 
+vi.mock('@/shared/assets', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  ProfilePhotoIcon: () => <svg />,
+}))
+
 const api = vi.hoisted(() => ({
   getMe: vi.fn(),
   refreshToken: vi.fn(),
@@ -541,6 +546,11 @@ describe('Edit Profile settings integration', () => {
             data: {
               countries: [
                 { id: 'country-id', name: 'Germany', nameRu: null },
+                ...Array.from({ length: 60 }, (_, index) => ({
+                  id: `country-${index}`,
+                  name: `Country ${index}`,
+                  nameRu: null,
+                })),
                 { id: 'other-country', name: 'France', nameRu: null },
               ],
             },
@@ -597,6 +607,35 @@ describe('Edit Profile settings integration', () => {
         ([operation]) => operation.operationName === 'ProfileCountries',
       ),
     ).toHaveLength(1)
+  })
+
+  it('rejects invalid typed birthdays and saves a date picked with the month and year controls', async () => {
+    await render()
+    const birthDate = container.querySelector<HTMLInputElement>('input[placeholder="DD.MM.YYYY"]')!
+    const save = container.querySelector('button[type="submit"]')
+    await changeInput(birthDate, '31.02.1990')
+    await waitFor(() => expect(birthDate).toHaveAttribute('aria-invalid', 'true'))
+    expect(container.textContent).toContain('Enter a valid date')
+    expect(save).toBeDisabled()
+    await submit()
+    expect(api.request).not.toHaveBeenCalled()
+
+    await changeInput(birthDate, `01.01.${new Date().getFullYear()}`)
+    await waitFor(() =>
+      expect(container.textContent).toContain('You must be at least 13 years old.'),
+    )
+    expect(save).toBeDisabled()
+
+    await act(() => page.getByRole('button', { name: 'Open calendar' }).click())
+    await act(() => page.getByRole('combobox', { name: 'Year' }).selectOptions('1992'))
+    await act(() => page.getByRole('combobox', { name: 'Month' }).selectOptions('1'))
+    await act(() => page.getByRole('button', { name: '29.02.1992', exact: true }).click())
+    expect(birthDate).toHaveValue('29.02.1992')
+    api.request.mockResolvedValueOnce({
+      data: { updateProfile: { ...user, dateOfBirth: '1992-02-29' } },
+    })
+    await submit()
+    expect(api.request.mock.calls[0][0].variables.input.dateOfBirth).toBe('1992-02-29')
   })
 
   it('ignores overlapping submissions while one mutation is in flight', async () => {

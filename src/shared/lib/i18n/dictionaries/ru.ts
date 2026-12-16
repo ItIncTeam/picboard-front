@@ -146,6 +146,7 @@ export const ru = {
       previewNotReady: 'Финальный предпросмотр не готов',
       noImagesPreview: 'Добавьте и экспортируйте изображения для предпросмотра публикации.',
       publishing: 'Публикуем...',
+      published: 'Пост опубликован.',
       uploading: 'Загружаем...',
       uploadStatus: 'Статус загрузки',
       uploadFailed: 'Не удалось загрузить. Попробуйте еще раз.',
@@ -165,6 +166,7 @@ export const ru = {
     },
     errors: {
       publishFailed: 'Не удалось опубликовать пост.',
+      uploadIncomplete: 'Не все фото загрузились. Повторите загрузку или замените эти фото.',
     },
   },
   auth: {
@@ -325,6 +327,7 @@ export const ru = {
     notFoundTitle: 'Профиль не найден',
     notFoundDescription: 'Запрошенный пользователь не существует или недоступен.',
     avatar: {
+      addPhoto: 'Добавить фото профиля',
       cancel: 'Отмена',
       cropTitle: 'Обрезка фото профиля',
       decode: 'Не удалось прочитать выбранное изображение.',
@@ -337,6 +340,7 @@ export const ru = {
       fileType: 'Выберите изображение JPEG или PNG.',
       previewAlt: 'Предпросмотр аватара',
       replacePhoto: 'Заменить фото профиля',
+      selectFromComputer: 'Выбрать с компьютера',
       selectPhoto: 'Выбрать фото профиля',
       saveCrop: 'Сохранить',
       saveFailed: 'Не удалось сохранить фото профиля. Попробуйте ещё раз.',
@@ -374,6 +378,7 @@ export const ru = {
       country: 'Страна',
       dateOfBirth: 'Дата рождения',
       dateOfBirthInFuture: 'Дата рождения не может быть в будущем.',
+      dateOfBirthInvalid: 'Введите корректную дату в формате ДД.ММ.ГГГГ.',
       dateOfBirthTooYoung: 'Вам должно быть не менее 13 лет.',
       firstName: 'Имя',
       firstNameInvalid:
@@ -457,8 +462,12 @@ export const ru = {
     loading: 'Загрузка...',
     ok: 'ОК',
     datePicker: {
+      calendar: 'Открыть календарь',
       date: 'Дата',
+      dateFormat: 'ДД.ММ.ГГГГ',
       dateRange: 'Диапазон дат',
+      month: 'Месяц',
+      year: 'Год',
       weekDays: ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'],
       previousMonth: 'Предыдущий месяц',
       nextMonth: 'Следующий месяц',

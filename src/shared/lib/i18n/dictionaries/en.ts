@@ -146,6 +146,7 @@ export const en = {
       previewNotReady: 'Final preview is not ready',
       noImagesPreview: 'Add and export images to preview publication.',
       publishing: 'Publishing...',
+      published: 'Post published.',
       uploading: 'Uploading...',
       uploadStatus: 'Upload status',
       uploadFailed: 'Upload failed. Please try again.',
@@ -165,6 +166,7 @@ export const en = {
     },
     errors: {
       publishFailed: 'Post publishing failed.',
+      uploadIncomplete: 'Some photos could not be uploaded. Retry or replace the failed photos.',
     },
   },
   auth: {
@@ -323,6 +325,7 @@ export const en = {
     notFoundTitle: 'Profile not found',
     notFoundDescription: 'The requested user does not exist or is unavailable.',
     avatar: {
+      addPhoto: 'Add a Profile Photo',
       cancel: 'Cancel',
       cropTitle: 'Crop profile photo',
       decode: 'The selected image could not be read.',
@@ -336,6 +339,7 @@ export const en = {
       previewAlt: 'Avatar preview',
       replacePhoto: 'Replace profile photo',
       selectPhoto: 'Select profile photo',
+      selectFromComputer: 'Select from Computer',
       saveCrop: 'Save',
       saveFailed: 'Could not save the profile photo. Please try again.',
       syncPending: 'The photo change was saved, but profile data could not be refreshed.',
@@ -372,6 +376,7 @@ export const en = {
       country: 'Country',
       dateOfBirth: 'Date of birth',
       dateOfBirthInFuture: 'Date of birth cannot be in the future.',
+      dateOfBirthInvalid: 'Enter a valid date in DD.MM.YYYY format.',
       dateOfBirthTooYoung: 'You must be at least 13 years old.',
       firstName: 'First Name',
       firstNameInvalid:
@@ -455,8 +460,12 @@ export const en = {
     loading: 'Loading...',
     ok: 'OK',
     datePicker: {
+      calendar: 'Open calendar',
       date: 'Date',
+      dateFormat: 'DD.MM.YYYY',
       dateRange: 'Date range',
+      month: 'Month',
+      year: 'Year',
       weekDays: ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'],
       previousMonth: 'Previous month',
       nextMonth: 'Next month',

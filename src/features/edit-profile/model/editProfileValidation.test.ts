@@ -5,6 +5,7 @@ import { createEditProfileValidationRules, isAtLeastAge } from './editProfileVal
 const messages = {
   aboutMeTooLong: 'about-me-too-long',
   dateOfBirthInFuture: 'date-of-birth-in-future',
+  dateOfBirthInvalid: 'date-of-birth-invalid',
   dateOfBirthTooYoung: 'date-of-birth-too-young',
   firstNameInvalid: 'first-name-invalid',
   firstNameLength: 'first-name-length',

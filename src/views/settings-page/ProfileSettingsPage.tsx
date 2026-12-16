@@ -10,6 +10,7 @@ import {
 } from '@/features/edit-profile'
 
 import { ProfileSettingsAvatar } from './ProfileSettingsAvatar'
+import styles from './profile-settings-page.module.css'
 import { useSettingsSave } from './useSettingsSave'
 
 export function ProfileSettingsPage() {
@@ -30,7 +31,7 @@ export function ProfileSettingsPage() {
   const cityOptions = user.cityId && cityName ? [{ value: user.cityId, label: cityName }] : []
 
   return (
-    <>
+    <div className={styles.profileSettings}>
       <ProfileSettingsAvatar
         key={`${user.id}:${sessionId}`}
         onSaveStart={beginSave}
@@ -46,6 +47,6 @@ export function ProfileSettingsPage() {
         cityOptionsByCountryValue={user.countryId ? { [user.countryId]: cityOptions } : {}}
         locationLookup
       />
-    </>
+    </div>
   )
 }

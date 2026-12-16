@@ -8,6 +8,10 @@ import { I18nProvider } from '@/shared/lib/i18n'
 import { MAX_AVATAR_FILE_SIZE_BYTES } from '../../model/avatarDraft'
 import { AvatarDraftPicker } from '../AvatarDraftPicker'
 
+vi.mock('@/shared/assets', () => ({
+  ProfilePhotoIcon: () => <svg />,
+}))
+
 type CropCoordinates = { height: number; left: number; top: number; width: number }
 type MockCropper = { getState: () => { coordinates: CropCoordinates } }
 type CropperCallback = (cropper: MockCropper) => void
@@ -193,6 +197,25 @@ async function clickButton(container: HTMLDivElement, label: string): Promise<vo
 describe('AvatarDraftPicker', () => {
   const renderedPickers: RenderResult[] = []
 
+  it.each([
+    [null, 'Select profile photo', 'Add a Profile Photo'],
+    ['https://cdn.example.com/avatar.jpg', 'Replace profile photo', 'Replace profile photo'],
+  ] as const)(
+    'opens the computer picker from the avatar action (%s)',
+    async (initialSavedAvatarUrl, action, title) => {
+      const view = await renderPicker({ initialSavedAvatarUrl })
+      renderedPickers.push(view)
+      const fileInput = view.container.querySelector<HTMLInputElement>('input[type="file"]')!
+      const openFileDialog = vi.spyOn(fileInput, 'click')
+
+      await clickButton(view.container, action)
+      expect(view.container.querySelector('[role="dialog"]')).toHaveAttribute('aria-label', title)
+      expect(openFileDialog).not.toHaveBeenCalled()
+      await clickButton(view.container, 'Select from Computer')
+      expect(openFileDialog).toHaveBeenCalledOnce()
+    },
+  )
+
   beforeEach(() => {
     const globalWithActEnvironment = globalThis as typeof globalThis & {
       IS_REACT_ACT_ENVIRONMENT?: boolean
@@ -266,7 +289,7 @@ describe('AvatarDraftPicker', () => {
     const view = await renderPicker()
     renderedPickers.push(view)
 
-    expect(view.container.querySelector('input[type="file"]')).toHaveAttribute('tabindex', '-1')
+    expect(view.container.querySelector('input[type="file"]')).not.toBeVisible()
   })
 
   it('keeps Save disabled until the cropper is ready', async () => {

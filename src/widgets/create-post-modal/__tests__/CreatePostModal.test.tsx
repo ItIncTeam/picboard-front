@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { I18nProvider } from '@/shared/lib/i18n'
+import { ToastProvider } from '@/shared/ui/toast'
 import { CreatePostModal } from '../CreatePostModal'
 
 const navigationMocks = vi.hoisted(() => ({
@@ -62,7 +63,9 @@ function renderCreatePostModal(): RenderResult {
   act(() =>
     root.render(
       <I18nProvider>
-        <CreatePostModal />
+        <ToastProvider>
+          <CreatePostModal />
+        </ToastProvider>
       </I18nProvider>,
     ),
   )
