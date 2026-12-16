@@ -3,6 +3,7 @@ type ValidationResult = true | string
 export type EditProfileValidationMessages = {
   aboutMeTooLong: string
   dateOfBirthInFuture: string
+  dateOfBirthInvalid: string
   dateOfBirthTooYoung: string
   firstNameInvalid: string
   firstNameLength: string
@@ -19,6 +20,7 @@ type EditProfileValidationRules = {
   }
   dateOfBirth: {
     validate: {
+      calendarDate: (value: Date | null) => ValidationResult
       minimumAge: (value: Date | null) => ValidationResult
       notInFuture: (value: Date | null) => ValidationResult
     }
@@ -117,6 +119,8 @@ export const createEditProfileValidationRules = (
     },
     dateOfBirth: {
       validate: {
+        calendarDate: (value) =>
+          !value || !Number.isNaN(value.getTime()) || messages.dateOfBirthInvalid,
         notInFuture: (value) => {
           if (!value) {
             return true

@@ -4,17 +4,6 @@
   justify-items: start;
 }
 
-.fileInput {
-  pointer-events: none;
-
-  position: absolute;
-
-  width: 1px;
-  height: 1px;
-
-  opacity: 0;
-}
-
 .preview,
 .previewPlaceholder {
   width: 10.5rem;
@@ -27,7 +16,36 @@
 }
 
 .previewPlaceholder {
+  display: grid;
+  place-items: center;
   background: var(--color-dark-500, #171717);
+}
+
+.picker {
+  width: 30.75rem;
+}
+
+.pickerBody,
+.cropBody {
+  display: grid;
+  gap: 1.5rem;
+  justify-items: center;
+}
+
+.pickerBody {
+  gap: 3.75rem;
+  padding-block: 4.5rem 6.5rem;
+}
+
+.pickerPreview {
+  display: grid;
+  place-items: center;
+
+  aspect-ratio: 37 / 38;
+  width: min(13.875rem, 100%);
+  border-radius: 2px;
+
+  background: var(--color-surface-primary);
 }
 
 .actions {
@@ -39,12 +57,14 @@
 .cropRoot {
   display: grid;
   gap: 1rem;
+  justify-items: center;
+  width: 100%;
 }
 
 .cropViewport {
   overflow: hidden;
-  width: 17.5rem;
-  height: 17.5rem;
+  aspect-ratio: 1;
+  width: min(17.5rem, 100%);
   border-radius: 50%;
 }
 

@@ -2,8 +2,10 @@
 
 import { type ChangeEvent, useRef, useState } from 'react'
 
+import { ProfilePhotoIcon } from '@/shared/assets'
 import { useI18n } from '@/shared/lib/i18n'
 import { Button } from '@/shared/ui/button'
+import { Modal } from '@/shared/ui/modal'
 
 import { ACCEPTED_AVATAR_MIME_TYPES, type AvatarCropSelection } from '../model/avatarDraft'
 import { useAvatarDraft } from '../model/useAvatarDraft'
@@ -37,6 +39,7 @@ export function AvatarDraftPicker({
   const isDeletingRef = useRef(false)
   const isSavingRef = useRef(false)
   const [isSaving, setIsSaving] = useState(false)
+  const [isPhotoPickerOpen, setIsPhotoPickerOpen] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false)
@@ -128,6 +131,7 @@ export function AvatarDraftPicker({
       return
     if (!onSaveAvatar) {
       confirmCandidate(candidateId, selection)
+      setIsPhotoPickerOpen(false)
       return
     }
 
@@ -141,6 +145,7 @@ export function AvatarDraftPicker({
       cancelCandidate(candidateId)
       cancelDraft()
       setDeletedAvatarUrl(null)
+      setIsPhotoPickerOpen(false)
     } catch {
       setSaveError(t.profile.avatar.saveFailed)
     } finally {
@@ -166,31 +171,12 @@ export function AvatarDraftPicker({
   }
 
   const errorMessage = error ? t.profile.avatar[error] : null
-  let avatarContent = <div aria-hidden className={styles.previewPlaceholder} />
-
-  if (candidate) {
-    avatarContent = (
-      <AvatarCropper
-        candidate={candidate}
-        disabled={disabled}
-        key={candidate.id}
-        onCancel={cancelCandidate}
-        onError={rejectCandidate}
-        onSave={(id, selection) => void saveCrop(id, selection)}
-      />
-    )
-  } else if (draft) {
-    avatarContent = (
-      // Object URLs are browser-local and cannot use the Next.js image optimizer.
-      // eslint-disable-next-line @next/next/no-img-element
-      <img alt={t.profile.avatar.previewAlt} className={styles.preview} src={draft.previewUrl} />
-    )
-  } else if (savedAvatarUrl) {
-    avatarContent = (
-      // The saved URL belongs to the server-backed Avatar, not to a local object URL.
-      // eslint-disable-next-line @next/next/no-img-element
-      <img alt={t.profile.avatar.previewAlt} className={styles.preview} src={savedAvatarUrl} />
-    )
+  const previewUrl = draft?.previewUrl ?? savedAvatarUrl
+  const pickerOpen = isPhotoPickerOpen || Boolean(candidate)
+  const closePhotoPicker = () => {
+    if (isSavingRef.current) return
+    if (candidate) cancelCandidate(candidate.id)
+    setIsPhotoPickerOpen(false)
   }
 
   return (
@@ -198,21 +184,27 @@ export function AvatarDraftPicker({
       <input
         ref={fileInputRef}
         accept={ACCEPTED_AVATAR_MIME_TYPES.join(',')}
-        aria-label={t.profile.avatar.selectPhoto}
-        className={styles.fileInput}
         disabled={disabled}
+        hidden
         onChange={handleFileChange}
-        tabIndex={-1}
         type="file"
       />
 
-      {avatarContent}
+      {previewUrl ? (
+        // Object URLs are browser-local and cannot use the Next.js image optimizer.
+        // eslint-disable-next-line @next/next/no-img-element
+        <img alt={t.profile.avatar.previewAlt} className={styles.preview} src={previewUrl} />
+      ) : (
+        <div aria-hidden className={styles.previewPlaceholder}>
+          <ProfilePhotoIcon />
+        </div>
+      )}
 
       {!candidate ? (
         <div className={styles.actions}>
           <Button
             disabled={disabled}
-            onClick={() => fileInputRef.current?.click()}
+            onClick={() => setIsPhotoPickerOpen(true)}
             type="button"
             variant="outlined"
           >
@@ -236,8 +228,37 @@ export function AvatarDraftPicker({
         </div>
       ) : null}
 
-      {errorMessage ? <p role="alert">{errorMessage}</p> : null}
-      {saveError ? <p role="alert">{saveError}</p> : null}
+      {!pickerOpen && errorMessage ? <p role="alert">{errorMessage}</p> : null}
+      <Modal
+        bodyClassName={candidate ? styles.cropBody : styles.pickerBody}
+        className={styles.picker}
+        hideCloseButton={isSaving}
+        modalTitle={previewUrl ? t.profile.avatar.replacePhoto : t.profile.avatar.addPhoto}
+        onCloseAction={closePhotoPicker}
+        open={pickerOpen}
+      >
+        {candidate ? (
+          <AvatarCropper
+            candidate={candidate}
+            disabled={disabled}
+            key={candidate.id}
+            onCancel={closePhotoPicker}
+            onError={rejectCandidate}
+            onSave={(id, selection) => void saveCrop(id, selection)}
+          />
+        ) : (
+          <>
+            <div aria-hidden className={styles.pickerPreview}>
+              <ProfilePhotoIcon />
+            </div>
+            <Button disabled={disabled} onClick={() => fileInputRef.current?.click()} type="button">
+              {t.profile.avatar.selectFromComputer}
+            </Button>
+          </>
+        )}
+        {errorMessage ? <p role="alert">{errorMessage}</p> : null}
+        {saveError ? <p role="alert">{saveError}</p> : null}
+      </Modal>
       {syncPending ? (
         <div>
           <p role="alert">{t.profile.avatar.syncPending}</p>

@@ -6,6 +6,7 @@ import {
   type CreatePostState,
   type CreatePostUploadStatus,
 } from '@/features/create-post'
+import { ToastProvider } from '@/shared/ui/toast'
 
 import { CreatePostCloseConfirm } from './CreatePostCloseConfirm'
 import { CreatePostFlow } from './CreatePostFlow'
@@ -28,7 +29,9 @@ const meta = {
           placeItems: 'center',
         }}
       >
-        <Story />
+        <ToastProvider>
+          <Story />
+        </ToastProvider>
       </div>
     ),
   ],

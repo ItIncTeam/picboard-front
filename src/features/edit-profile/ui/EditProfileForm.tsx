@@ -170,18 +170,19 @@ export function EditProfileForm({
             <div>
               <DatePicker
                 disabled={isSubmitting}
+                editable
                 className={styles.dateOfBirthField}
                 errorMessage={fieldState.error?.message}
                 label={t.profile.edit.dateOfBirth}
                 onBlur={field.onBlur}
                 onValueChange={(value) => {
-                  if (!isSubmitting && value instanceof Date) {
+                  if (!isSubmitting && (value === null || value instanceof Date)) {
                     field.onChange(value)
                   }
                 }}
                 value={field.value}
               />
-              {field.value ? (
+              {field.value && !Number.isNaN(field.value.getTime()) ? (
                 <Button
                   disabled={isSubmitting}
                   type="button"

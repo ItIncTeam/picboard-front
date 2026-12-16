@@ -34,10 +34,11 @@ type Props = {
   defaultValue?: Date | DateRangeValue | null
   defaultOpen?: boolean
   disabled?: boolean
+  editable?: boolean
   errorMessage?: string
   today?: Date
   dayOverrides?: DatePickerDayOverride[]
-  onValueChange?: (value: Date | DateRangeValue) => void
+  onValueChange?: (value: Date | DateRangeValue | null) => void
   onBlur?: () => void
 } & Omit<ComponentPropsWithoutRef<'div'>, 'defaultValue' | 'onBlur' | 'onChange'>
 
@@ -75,6 +76,7 @@ export const DatePicker = ({
   defaultValue,
   defaultOpen = false,
   disabled = false,
+  editable = false,
   errorMessage,
   today = new Date(),
   dayOverrides = [],
@@ -88,23 +90,42 @@ export const DatePicker = ({
   const generatedId = useId()
   const triggerId = `${id ?? generatedId}-trigger`
   const labelId = `${triggerId}-label`
+  const errorId = `${triggerId}-error`
+  const isEditable = editable && mode === 'single'
   const isDisabled = disabled || state === 'disabled'
   const isError = Boolean(errorMessage) || state === 'error'
   const [isOpen, setIsOpen] = useState(defaultOpen)
   const fallbackValue = mode === 'range' ? defaultRangeValue : defaultSingleDate
   const [uncontrolledValue, setUncontrolledValue] = useState<Date | DateRangeValue | null>(
-    defaultValue ?? fallbackValue,
+    defaultValue === undefined ? fallbackValue : defaultValue,
   )
   const selectedValue = value === undefined ? uncontrolledValue : value
   const monthDate = getMonthDate(selectedValue, today)
   const [visibleMonth, setVisibleMonth] = useState(monthDate)
+  const [typedValue, setTypedValue] = useState('')
 
   const calendarDays = useMemo(() => getCalendarDays(visibleMonth, today), [today, visibleMonth])
   const displayValue = getDisplayValue(selectedValue, mode)
+  const inputValue =
+    selectedValue instanceof Date && Number.isNaN(selectedValue.getTime())
+      ? typedValue
+      : displayValue.replaceAll('/', '.')
   const resolvedLabel =
     label ?? (mode === 'range' ? t.ui.datePicker.dateRange : t.ui.datePicker.date)
   const resolvedErrorMessage =
     errorMessage ?? (state === 'error' ? getDefaultErrorMessage(mode, t) : '')
+  const inputClassName = clsx(
+    s.datePicker__input,
+    state === 'hover' && s.datePicker__input_hover,
+    state === 'focus' && s.datePicker__input_focus,
+    isError && s.datePicker__input_error,
+    isDisabled && s.datePicker__input_disabled,
+  )
+  const visibleYear = visibleMonth.getFullYear()
+  const visibleMonthIndex = visibleMonth.getMonth()
+  const currentYear = today.getFullYear()
+  const yearOptions = Array.from({ length: 121 }, (_, index) => currentYear - index)
+  if (!yearOptions.includes(visibleYear)) yearOptions.unshift(visibleYear)
 
   const handlePreviousMonth = (): void => {
     setVisibleMonth((currentMonth) => addMonths(currentMonth, -1))
@@ -123,8 +144,11 @@ export const DatePicker = ({
   }
 
   const handleSelectDay = (date: Date): void => {
-    const nextValue = getNextValue(date, selectedValue, mode)
+    commitValue(getNextValue(date, selectedValue, mode))
+    if (isEditable) setIsOpen(false)
+  }
 
+  const commitValue = (nextValue: Date | DateRangeValue | null): void => {
     if (value === undefined) {
       setUncontrolledValue(nextValue)
     }
@@ -136,40 +160,103 @@ export const DatePicker = ({
     <div className={clsx(s.datePicker, className)} id={id} {...rest}>
       <label
         className={clsx(s.datePicker__label, isDisabled && s.datePicker__label_disabled)}
-        htmlFor={triggerId}
+        htmlFor={isEditable ? `${triggerId}-input` : triggerId}
         id={labelId}
       >
         {resolvedLabel}
       </label>
-      <button
-        aria-labelledby={labelId}
-        className={clsx(
-          s.datePicker__input,
-          state === 'hover' && s.datePicker__input_hover,
-          state === 'focus' && s.datePicker__input_focus,
-          isError && s.datePicker__input_error,
-          isDisabled && s.datePicker__input_disabled,
-        )}
-        disabled={isDisabled}
-        id={triggerId}
-        onBlur={onBlur}
-        type="button"
-        onClick={handleToggleCalendar}
-      >
-        <span>{displayValue}</span>
-        <CalendarIcon className={s.datePicker__inputIcon} />
-      </button>
-
-      {resolvedErrorMessage && (
-        <span className={s.datePicker__errorMessage}>{resolvedErrorMessage}</span>
+      {isEditable ? (
+        <div className={clsx(inputClassName, s.datePicker__editable)}>
+          <input
+            aria-describedby={resolvedErrorMessage ? errorId : undefined}
+            aria-invalid={isError || undefined}
+            className={s.datePicker__text}
+            disabled={isDisabled}
+            id={`${triggerId}-input`}
+            onBlur={onBlur}
+            onChange={(event) => {
+              const text = event.target.value
+              setTypedValue(text)
+              const date = text.trim() ? parseTypedDate(text.trim()) : null
+              if (date && !Number.isNaN(date.getTime())) setVisibleMonth(getMonthDate(date, today))
+              commitValue(date)
+            }}
+            placeholder={t.ui.datePicker.dateFormat}
+            type="text"
+            value={inputValue}
+          />
+          <button
+            aria-expanded={isOpen && !isDisabled}
+            aria-label={t.ui.datePicker.calendar}
+            className={s.datePicker__toggle}
+            disabled={isDisabled}
+            id={triggerId}
+            onClick={handleToggleCalendar}
+            type="button"
+          >
+            <CalendarIcon className={s.datePicker__inputIcon} />
+          </button>
+        </div>
+      ) : (
+        <button
+          aria-labelledby={labelId}
+          className={inputClassName}
+          disabled={isDisabled}
+          id={triggerId}
+          onBlur={onBlur}
+          type="button"
+          onClick={handleToggleCalendar}
+        >
+          <span>{displayValue}</span>
+          <CalendarIcon className={s.datePicker__inputIcon} />
+        </button>
       )}
 
-      {isOpen && (
+      {resolvedErrorMessage && (
+        <span className={s.datePicker__errorMessage} id={errorId}>
+          {resolvedErrorMessage}
+        </span>
+      )}
+
+      {isOpen && !isDisabled && (
         <div className={s.datePicker__popup}>
           <div className={s.datePicker__header}>
-            <span className={s.datePicker__monthTitle}>
-              {formatMonthTitle(visibleMonth, language)}
-            </span>
+            {isEditable ? (
+              <div className={s.datePicker__period}>
+                <select
+                  aria-label={t.ui.datePicker.month}
+                  onChange={(event) =>
+                    setVisibleMonth(makeDate(visibleYear, Number(event.target.value), 1))
+                  }
+                  value={visibleMonthIndex}
+                >
+                  {Array.from({ length: 12 }, (_, month) => (
+                    <option key={month} value={month}>
+                      {new Intl.DateTimeFormat(language, { month: 'long' }).format(
+                        new Date(2000, month, 1),
+                      )}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label={t.ui.datePicker.year}
+                  onChange={(event) =>
+                    setVisibleMonth(makeDate(Number(event.target.value), visibleMonthIndex, 1))
+                  }
+                  value={visibleYear}
+                >
+                  {yearOptions.map((year) => (
+                    <option key={year} value={year}>
+                      {year}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : (
+              <span className={s.datePicker__monthTitle}>
+                {formatMonthTitle(visibleMonth, language)}
+              </span>
+            )}
             <div className={s.datePicker__navigation}>
               <button
                 aria-label={t.ui.datePicker.previousMonth}
@@ -209,6 +296,9 @@ export const DatePicker = ({
 
               return (
                 <button
+                  aria-label={
+                    isEditable ? formatDate(calendarDay.date).replaceAll('/', '.') : undefined
+                  }
                   className={clsx(
                     s.datePicker__dayCell,
                     rangeState === 'start' && s.datePicker__dayCell_rangeStart,
@@ -246,9 +336,9 @@ export const DatePicker = ({
 const getCalendarDays = (monthDate: Date, today: Date): CalendarDay[] => {
   const year = monthDate.getFullYear()
   const month = monthDate.getMonth()
-  const firstDayOfMonth = new Date(year, month, 1)
+  const firstDayOfMonth = makeDate(year, month, 1)
   const mondayBasedWeekDay = (firstDayOfMonth.getDay() + 6) % 7
-  const startDate = new Date(year, month, 1 - mondayBasedWeekDay)
+  const startDate = makeDate(year, month, 1 - mondayBasedWeekDay)
 
   return Array.from({ length: 42 }, (_, dayIndex) => {
     const date = new Date(startDate)
@@ -265,17 +355,17 @@ const getCalendarDays = (monthDate: Date, today: Date): CalendarDay[] => {
 }
 
 const getMonthDate = (value: Date | DateRangeValue | null, fallbackDate: Date): Date => {
-  if (!value) {
-    return new Date(fallbackDate.getFullYear(), fallbackDate.getMonth(), 1)
+  if (!value || (value instanceof Date && Number.isNaN(value.getTime()))) {
+    return makeDate(fallbackDate.getFullYear(), fallbackDate.getMonth(), 1)
   }
 
   const date = value instanceof Date ? value : (value.to ?? value.from ?? defaultSingleDate)
 
-  return new Date(date.getFullYear(), date.getMonth(), 1)
+  return makeDate(date.getFullYear(), date.getMonth(), 1)
 }
 
 const getDisplayValue = (value: Date | DateRangeValue | null, mode: DatePickerMode): string => {
-  if (!value) {
+  if (!value || (value instanceof Date && Number.isNaN(value.getTime()))) {
     return ''
   }
 
@@ -367,7 +457,7 @@ const getDefaultErrorMessage = (mode: DatePickerMode, t: Dictionary): string => 
 }
 
 const addMonths = (date: Date, months: number): Date => {
-  return new Date(date.getFullYear(), date.getMonth() + months, 1)
+  return makeDate(date.getFullYear(), date.getMonth() + months, 1)
 }
 
 const formatMonthTitle = (date: Date, language: string): string => {
@@ -380,9 +470,28 @@ const formatMonthTitle = (date: Date, language: string): string => {
 const formatDate = (date: Date): string => {
   const day = String(date.getDate()).padStart(2, '0')
   const month = String(date.getMonth() + 1).padStart(2, '0')
-  const year = date.getFullYear()
+  const year = String(date.getFullYear()).padStart(4, '0')
 
   return `${day}/${month}/${year}`
+}
+
+function makeDate(year: number, month: number, day: number): Date {
+  const date = new Date(2000, 0, 1)
+  date.setFullYear(year, month, day)
+  return date
+}
+
+function parseTypedDate(text: string): Date {
+  const match = /^(\d{2})[./](\d{2})[./](\d{4})$/.exec(text)
+  if (match) {
+    const [, dayText, monthText, yearText] = match
+    const day = Number(dayText)
+    const month = Number(monthText) - 1
+    const year = Number(yearText)
+    const date = makeDate(year, month, day)
+    if (year > 0 && date.getMonth() === month && date.getDate() === day) return date
+  }
+  return new Date(NaN)
 }
 
 const isSameDay = (leftDate: Date, rightDate: Date): boolean => {
