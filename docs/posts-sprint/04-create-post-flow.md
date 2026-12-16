@@ -6,6 +6,9 @@ Create Post должен работать в двух shell:
 - fallback page: `app/(app-shell)/(protected)/(main)/posts/create/page.tsx`.
 
 Оба shell должны использовать один и тот же `CreatePostFlow` из `features/create-post`.
+При прямом открытии или перезагрузке `/posts/create` мастер отображается в области контента
+приложения. Закрытие и успешная публикация в обоих вариантах, а также `Discard` в модальном
+окне возвращают на безопасный внутренний `returnTo` либо на `/main`.
 
 Figma review for this flow: [Create Post Figma Review](./06-figma-review.md).
 
