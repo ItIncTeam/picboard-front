@@ -1,6 +1,6 @@
 # Sprint 05: журнал решений
 
-Статус: **архитектурные решения; актуализировано на 2026-11-14**. Ниже перечислены подтверждённые решения 1–40.
+Статус: **архитектурные решения; актуализировано на 2026-12-16**. Ниже перечислены подтверждённые решения 1–40.
 Рабочие шаги и проверки находятся в [плане frontend-задач](./02-frontend-task-breakdown.md).
 
 ### Решение 1. Адрес и показ поста
@@ -83,8 +83,8 @@ Apollo Client. Запросы должны содержать нужные `id` 
 ### Решение 13. Граница интеграции Edit Profile и Avatar
 
 Изолированные UI, состояние и тесты можно делать до готовности backend. Рабочий маршрут
-`/settings/profile` уже подключён в #197; backend #31 merged, production rollout и live-приёмка
-не подтверждены. Country/City пока disabled.
+`/settings/profile` уже подключён в #197; backend #31 merged. Сохранение на реальном gateway
+требует тестовой учётной записи. Country/City подключены по решению 25.
 Временные GraphQL-операции и имитация успешного сохранения запрещены.
 
 ### Решение 14. Privacy Policy
@@ -160,11 +160,11 @@ Pre-submit refetch не объявляется реализованным; versi
 
 ### Решение 25. Country и City
 
-Форма получает `countryOptions` и `cityOptionsByCountryValue` через props на основе
-`SelectOption`. В D3.7 saved values — backend countryId/cityId. Пустой или изменившийся Country
-очищает City. Async countries/cities lookup пока не реализован: рабочий маршрут показывает saved
-location в disabled Select, без production mocks. Backend lookup уже реализован в dev (#28),
-production deploy/seed не подтверждены. При изменении локации DTO передаёт оба ID/null.
+Сохранённые countryId/cityId и подписи берутся из Me. Country загружает весь список при открытии
+и читает его из Apollo cache при повторном обращении. Для выбора по названию используется
+клавиатурный поиск Select. City запрашивает до 20 вариантов для текущей страны с задержкой
+250 мс при вводе поиска. Выбранный город остаётся видимым вне результатов. Смена или очистка
+Country сбрасывает City и поисковый текст. При изменении локации DTO передаёт оба ID/null.
 
 ### Решение 26. Календарь даты рождения
 
@@ -274,7 +274,7 @@ frames и ограничения `get_design_context` фиксируются к�
 не менять frontend типы вслепую. Отсутствие пригодного URL требует fallback.
 
 Upload AVATAR (#27), setProfilePhoto (#32) и deleteProfilePhoto (#34) merged в backend dev.
-Frontend pipeline ещё не подключён. После READY вызывается `setProfilePhoto(fileId: ID!): User!`;
+В Settings после READY вызывается `setProfilePhoto(fileId: ID!): User!`;
 удаление — `deleteProfilePhoto: Boolean!` без аргументов. Обе операции owner-only, замена/удаление
 ставят старый файл в outbox; повторное удаление без аватара успешно.
 
@@ -303,8 +303,8 @@ UI counters «—», Apollo seed и продолжение пагинации. �
 Country/City (#28), профиль/Me/aboutMe (#31), set/delete Avatar (#32/#34) и nullable author (#35)
 есть в backend dev `3b151ac`; production rollout не подтверждён. Public User selection frontend
 использует aboutMe. D1.7/D1.8, D2.1–D2.7 и D3.7 не повторять;
-#196 целиком не переносить. Export/upload Avatar остаются в D3.8, отдельно от RHF.
+#196 целиком не переносить. Export/upload Avatar реализованы в D3.8, отдельно от RHF (#203/#205).
 
 Актуальные статусы, эксклюзивные владельцы файлов и критерии PR находятся в
-[основном плане](./02-frontend-task-breakdown.md#аудит-dev-на-2026-11-14),
+[основном плане](./02-frontend-task-breakdown.md#исходный-аудит-dev-на-2026-11-14),
 подтверждённая реализация backend и вопросы — в [контракте](./07-backend-contract.md).

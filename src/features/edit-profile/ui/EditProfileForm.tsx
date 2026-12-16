@@ -7,29 +7,36 @@ import { useI18n } from '@/shared/lib/i18n'
 import { Button } from '@/shared/ui/button'
 import { DatePicker } from '@/shared/ui/date-picker'
 import { Input } from '@/shared/ui/input'
-import { Select } from '@/shared/ui/select'
+import { Select, type SelectOption } from '@/shared/ui/select'
 import { TextArea } from '@/shared/ui/text-area/TextArea'
 import { DocModal } from '@/widgets/doc-modal'
 
 import { getEditProfileErrors } from '../model/editProfileErrors'
 import { createEditProfileValidationRules } from '../model/editProfileValidation'
 import type { EditProfileFormProps, EditProfileFormValues } from '../model/types'
+import { useProfileLocationLookup } from '../model/useProfileLocationLookup'
 import styles from './edit-profile-form.module.css'
+
+const emptyLocation = 'no-location'
 
 export function EditProfileForm({
   cityOptionsByCountryValue,
   countryOptions,
   initialValues,
-  locationDisabled = false,
+  locationLookup = false,
   onSubmitAction,
   onSaveStart,
   saveDisabled = false,
 }: EditProfileFormProps) {
-  const { t } = useI18n()
+  const { language, t } = useI18n()
   const formId = useId()
   const submitInFlightRef = useRef(false)
   const [isPrivacyPolicyOpen, setIsPrivacyPolicyOpen] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
+  const [countriesOpened, setCountriesOpened] = useState(false)
+  const [citiesOpened, setCitiesOpened] = useState(false)
+  const [citySearch, setCitySearch] = useState('')
+  const [chosenCity, setChosenCity] = useState<SelectOption>()
   const validationRules = createEditProfileValidationRules(t.profile.edit)
   const {
     clearErrors,
@@ -44,7 +51,35 @@ export function EditProfileForm({
     mode: 'onChange',
   })
   const selectedCountry = useWatch({ control, name: 'country' })
-  const cityOptions = cityOptionsByCountryValue[selectedCountry] ?? []
+  const cities = useProfileLocationLookup(
+    locationLookup && Boolean(selectedCountry) && citiesOpened,
+    selectedCountry,
+    citySearch.trim(),
+  )
+  const countries = useProfileLocationLookup(locationLookup && countriesOpened)
+
+  const toOption = ({ id, name, nameRu }: (typeof cities.locations)[number]): SelectOption => ({
+    value: id,
+    label: language === 'ru' ? (nameRu ?? name) : name,
+  })
+  const availableCountries = countries.locations.map(toOption)
+  const availableCities = cities.locations.map(toOption)
+  const savedCities = cityOptionsByCountryValue[selectedCountry] ?? []
+
+  const lookupStatus = (lookup: typeof cities) => {
+    if (lookup.loading) return <p role="status">{t.profile.edit.locationLoading}</p>
+    if (lookup.failed) {
+      return (
+        <>
+          <p role="alert">{t.profile.edit.locationLoadFailed}</p>
+          <Button type="button" variant="textButton" disabled={isSubmitting} onClick={lookup.retry}>
+            {t.profile.edit.locationRetry}
+          </Button>
+        </>
+      )
+    }
+    return null
+  }
 
   const onSubmit = async (values: EditProfileFormValues): Promise<void> => {
     const finishSave = onSaveStart?.()
@@ -176,43 +211,100 @@ export function EditProfileForm({
           <Controller
             control={control}
             name="country"
-            render={({ field, fieldState }) => (
-              <Select
-                disabled={locationDisabled || isSubmitting}
-                errorMessage={fieldState.error?.message}
-                label={t.profile.edit.selectYourCountry}
-                onBlur={field.onBlur}
-                onValueChange={(country) => {
-                  if (country !== field.value) {
-                    setValue('city', '', { shouldDirty: true, shouldValidate: true })
-                  }
-
-                  field.onChange(country)
-                }}
-                options={countryOptions}
-                placeholder={t.profile.edit.country}
-                value={field.value}
-              />
-            )}
+            render={({ field, fieldState }) => {
+              const saved = countryOptions.find(({ value }) => value === field.value)
+              const options = locationLookup
+                ? withSelection(availableCountries, saved, t.profile.edit.noCountry)
+                : countryOptions
+              return (
+                <div>
+                  <Select
+                    disabled={isSubmitting}
+                    errorMessage={fieldState.error?.message}
+                    label={t.profile.edit.selectYourCountry}
+                    onBlur={field.onBlur}
+                    onOpenChange={(open) => {
+                      if (open) setCountriesOpened(true)
+                    }}
+                    onValueChange={(value) => {
+                      const country = value === emptyLocation ? '' : value
+                      if (country !== field.value) {
+                        setValue('city', '', { shouldDirty: true, shouldValidate: true })
+                        setChosenCity(undefined)
+                        setCitySearch('')
+                        setCitiesOpened(false)
+                      }
+                      field.onChange(country)
+                    }}
+                    options={options}
+                    placeholder={t.profile.edit.country}
+                    value={field.value || (locationLookup ? emptyLocation : '')}
+                  />
+                  {lookupStatus(countries)}
+                </div>
+              )
+            }}
           />
 
           <Controller
             control={control}
             name="city"
-            render={({ field, fieldState }) => (
-              <Select
-                disabled={
-                  isSubmitting || locationDisabled || !selectedCountry || cityOptions.length === 0
-                }
-                errorMessage={fieldState.error?.message}
-                label={t.profile.edit.selectYourCity}
-                onBlur={field.onBlur}
-                onValueChange={field.onChange}
-                options={cityOptions}
-                placeholder={t.profile.edit.city}
-                value={field.value}
-              />
-            )}
+            render={({ field, fieldState }) => {
+              const saved =
+                chosenCity?.value === field.value
+                  ? chosenCity
+                  : savedCities.find(({ value }) => value === field.value)
+              const options = locationLookup
+                ? withSelection(availableCities, saved, t.profile.edit.noCity)
+                : savedCities
+              return (
+                <div>
+                  <Select
+                    disabled={
+                      isSubmitting || !selectedCountry || (!locationLookup && !options.length)
+                    }
+                    errorMessage={fieldState.error?.message}
+                    label={t.profile.edit.selectYourCity}
+                    onBlur={field.onBlur}
+                    onOpenChange={(open) => {
+                      if (open) setCitiesOpened(true)
+                    }}
+                    onValueChange={(value) => {
+                      setChosenCity(options.find((option) => option.value === value))
+                      field.onChange(value === emptyLocation ? '' : value)
+                    }}
+                    options={options}
+                    placeholder={t.profile.edit.city}
+                    value={field.value || (locationLookup ? emptyLocation : '')}
+                  />
+                  {locationLookup && selectedCountry ? (
+                    <div className={styles.locationSearch}>
+                      <Input
+                        aria-label={t.profile.edit.searchCities}
+                        disabled={isSubmitting}
+                        placeholder={t.profile.edit.searchCities}
+                        type="search"
+                        value={citySearch}
+                        onChange={(event) => {
+                          setCitiesOpened(true)
+                          setCitySearch(event.target.value)
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter') event.preventDefault()
+                        }}
+                      />
+                      {lookupStatus(cities)}
+                      {citiesOpened &&
+                      !cities.loading &&
+                      !cities.failed &&
+                      !availableCities.length ? (
+                        <p role="status">{t.profile.edit.noCitiesFound}</p>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+              )
+            }}
           />
         </div>
 
@@ -232,7 +324,6 @@ export function EditProfileForm({
           )}
         />
 
-        {locationDisabled ? <p>{t.profile.edit.locationUnavailable}</p> : null}
         {submitError ? <p role="alert">{submitError}</p> : null}
       </form>
 
@@ -252,4 +343,16 @@ export function EditProfileForm({
       ) : null}
     </section>
   )
+}
+
+function withSelection(
+  options: SelectOption[],
+  selected: SelectOption | undefined,
+  emptyLabel: string,
+) {
+  const clearOption = { value: emptyLocation, label: emptyLabel }
+  if (selected && !options.some(({ value }) => value === selected.value)) {
+    return [clearOption, selected, ...options]
+  }
+  return [clearOption, ...options]
 }
